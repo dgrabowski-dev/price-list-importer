@@ -4,6 +4,12 @@ All notable changes to this package. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-25
+
+### Added
+
+- A package icon, shown on nuget.org and in the README. No code changes.
+
 ## [1.2.0] - 2026-12-25
 
 Binary compatible with 1.1.x. `Read`, `ReadAsync` and the others give the same results as in 1.1.2.
@@ -17,7 +23,6 @@ Binary compatible with 1.1.x. `Read`, `ReadAsync` and the others give the same r
   than 583 MB (XLSX). Duplicate detection still keeps each part code, about 100 bytes a row.
 - A non-seekable XLSX stream is copied to a temporary file, deleted when the `StreamedPriceList` is disposed.
 - The benchmark measures streaming and the peak heap.
-- A package icon, shown on nuget.org and in the README.
 
 ### Changed
 
