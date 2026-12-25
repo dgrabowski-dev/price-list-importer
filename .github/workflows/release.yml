@@ -25,7 +25,7 @@ jobs:
         run: |
           project=$(dotnet msbuild src/PriceListImporter -getProperty:Version)
           test "v$project" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME but project version is $project"; exit 1; }
-      - run: dotnet test tests/PriceListImporter.Tests --configuration Release
+      - run: dotnet test --project tests/PriceListImporter.Tests --configuration Release
       - run: dotnet pack src/PriceListImporter --configuration Release --output artifacts
       # Trusted Publishing: no stored API key. The key below is valid for one hour, so log in just before pushing.
       - name: NuGet login (OIDC to temporary API key)
