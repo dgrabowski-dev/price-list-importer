@@ -7,10 +7,26 @@ internal static class CsvSource
 {
     private static readonly char[] Candidates = [',', ';', '\t', '|'];
 
-    public static (IReadOnlyList<RawRow> Rows, char Delimiter) Parse(string text, char? delimiter = null)
+    public static (IReadOnlyList<RawRow> Rows, char Delimiter) Parse(string text, char? delimiter = null, int maxRows = int.MaxValue, CancellationToken cancellationToken = default)
     {
         var chosen = delimiter ?? DetectDelimiter(text);
-        return (Split(text, chosen).ToList(), chosen);
+        var rows = new List<RawRow>();
+        foreach (var row in Split(text, chosen))
+        {
+            if (rows.Count == maxRows)
+            {
+                throw new PriceListTooLargeException(nameof(ImportOptions.MaxRows), maxRows, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"The file has more than {maxRows:N0} rows (ImportOptions.MaxRows)."));
+            }
+
+            if (rows.Count % 4096 == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            rows.Add(row);
+        }
+
+        return (rows, chosen);
     }
 
     /// <summary>

@@ -1,6 +1,10 @@
 namespace PriceListImporter;
 
 /// <summary>The columns the importer looks for.</summary>
+/// <remarks>
+/// <see cref="PartCode"/>, <see cref="Description"/> and <see cref="Price"/> are the core fields. The others are
+/// optional: they are read when the file has them, and a row is never rejected because of them.
+/// </remarks>
 public enum Field
 {
     /// <summary>The supplier's code for the item: SKU, part number, stock code.</summary>
@@ -11,6 +15,18 @@ public enum Field
 
     /// <summary>The unit price.</summary>
     Price,
+
+    /// <summary>Optional: how many units the price buys, such as 10 for "Pack of 10".</summary>
+    PackSize,
+
+    /// <summary>Optional: the GTIN (EAN-8, UPC-A, EAN-13 or GTIN-14), with its check digit validated.</summary>
+    Barcode,
+
+    /// <summary>Optional: the VAT or sales-tax rate.</summary>
+    VatRate,
+
+    /// <summary>Optional: the brand or manufacturer.</summary>
+    Brand,
 }
 
 /// <summary>How a column was identified.</summary>
@@ -21,9 +37,12 @@ public enum MatchMethod
 
     /// <summary>No header matched, so the column was chosen by what its values look like.</summary>
     Content,
+
+    /// <summary>The caller chose it with <see cref="ImportOptions.UseColumn(Field, string)"/> or <see cref="ImportOptions.UseHeader(Field, string)"/>.</summary>
+    Override,
 }
 
-/// <summary>Why a row was not imported.</summary>
+/// <summary>Why a row was not imported, or, for the optional fields, which value was left out.</summary>
 public enum ProblemKind
 {
     /// <summary>The row has a price but no part code.</summary>
@@ -43,6 +62,15 @@ public enum ProblemKind
 
     /// <summary>A description is required (<see cref="ImportOptions.RequireDescription"/>) and this row has none.</summary>
     MissingDescription,
+
+    /// <summary>A warning: the barcode is not a valid GTIN (wrong length or check digit). The row is imported without it.</summary>
+    InvalidBarcode,
+
+    /// <summary>A warning: the pack size is not a whole number of units. The row is imported without it.</summary>
+    UnreadablePackSize,
+
+    /// <summary>A warning: the VAT rate is not a percentage or fraction between 0 and 100%. The row is imported without it.</summary>
+    UnreadableVatRate,
 }
 
 /// <summary>Which source column a field was read from, and how sure the importer is.</summary>
@@ -75,9 +103,30 @@ public sealed record ColumnMatch(Field Field, int Column, string? Header, double
 /// <param name="Description">The description, trimmed; empty when the file has no description column.</param>
 /// <param name="Price">The unit price.</param>
 /// <param name="Currency">ISO 4217 code: from the cell ("£4.50", "EUR 12"), else from the price header ("Price (£)"), else <see cref="ImportOptions.DefaultCurrency"/>.</param>
-public sealed record PriceRow(int SourceRow, string PartCode, string Description, decimal Price, string? Currency);
+public sealed record PriceRow(int SourceRow, string PartCode, string Description, decimal Price, string? Currency)
+{
+    private static readonly IReadOnlyDictionary<string, string> NoOtherColumns = new Dictionary<string, string>();
 
-/// <summary>A row that was not imported, with enough detail to fix it at the source.</summary>
+    /// <summary>Units the price buys, such as 10 for "Pack of 10"; null when the file has no pack-size column or the value could not be read.</summary>
+    public int? PackSize { get; init; }
+
+    /// <summary>The GTIN, digits only, with a valid check digit; null when the file has no barcode column or the value is not a valid GTIN.</summary>
+    public string? Barcode { get; init; }
+
+    /// <summary>The VAT rate as a fraction: 0.2 for 20%. Null when the file has no VAT column or the value could not be read.</summary>
+    public decimal? VatRate { get; init; }
+
+    /// <summary>The brand or manufacturer, trimmed; null when the file has no brand column or the cell is empty.</summary>
+    public string? Brand { get; init; }
+
+    /// <summary>
+    /// With <see cref="ImportOptions.IncludeOtherColumns"/>: every non-empty cell in a column the importer did not map, keyed by its
+    /// header (or its column letter when there is no header). Otherwise empty.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> OtherColumns { get; init; } = NoOtherColumns;
+}
+
+/// <summary>A row that was not imported, or a value that was left out, with enough detail to fix it at the source.</summary>
 /// <param name="SourceRow">The 1-based row number in the file.</param>
 /// <param name="Kind">What is wrong.</param>
 /// <param name="Message">A sentence that can be shown to the person who sent the file.</param>
@@ -96,13 +145,14 @@ public sealed record SourceInfo(string Format, string? Encoding, char? Delimiter
 /// <summary>The outcome of reading one price list.</summary>
 public sealed class ImportResult
 {
-    internal ImportResult(SourceInfo source, IReadOnlyList<ColumnMatch> columns, IReadOnlyList<Field> missingFields, IReadOnlyList<PriceRow> rows, IReadOnlyList<RowProblem> problems, int skippedRows)
+    internal ImportResult(SourceInfo source, IReadOnlyList<ColumnMatch> columns, IReadOnlyList<Field> missingFields, IReadOnlyList<PriceRow> rows, IReadOnlyList<RowProblem> problems, IReadOnlyList<RowProblem> warnings, int skippedRows)
     {
         Source = source;
         Columns = columns;
         MissingFields = missingFields;
         Rows = rows;
         Problems = problems;
+        Warnings = warnings;
         SkippedRows = skippedRows;
     }
 
@@ -121,6 +171,12 @@ public sealed class ImportResult
     /// <summary>Rows that looked like data but could not be imported.</summary>
     public IReadOnlyList<RowProblem> Problems { get; }
 
+    /// <summary>
+    /// Values in the optional columns (pack size, barcode, VAT rate) that could not be read. Each row named here was still
+    /// imported, with that value left null.
+    /// </summary>
+    public IReadOnlyList<RowProblem> Warnings { get; }
+
     /// <summary>Rows ignored without a problem: blank rows, title rows, repeated headers, section headings.</summary>
     public int SkippedRows { get; }
 
@@ -129,4 +185,48 @@ public sealed class ImportResult
 
     /// <summary>The column a field was read from, if one was found.</summary>
     public ColumnMatch? ColumnFor(Field field) => Columns.FirstOrDefault(c => c.Field == field);
+}
+
+/// <summary>
+/// The file is bigger than <see cref="ImportOptions.MaxBytes"/> or has more rows than <see cref="ImportOptions.MaxRows"/>, or an
+/// XLSX file would expand to more than <see cref="ImportOptions.MaxBytes"/> × 10 when uncompressed (a "zip bomb"). Nothing is imported.
+/// </summary>
+/// <remarks>In a web API, map it to 413 Content Too Large. It derives from <see cref="IOException"/>, like <see cref="InvalidDataException"/>.</remarks>
+public sealed class PriceListTooLargeException : IOException
+{
+    /// <summary>Creates the exception.</summary>
+    public PriceListTooLargeException()
+        : this("The price list is too large.")
+    {
+    }
+
+    /// <summary>Creates the exception with a message.</summary>
+    /// <param name="message">What went wrong.</param>
+    public PriceListTooLargeException(string message)
+        : base(message)
+    {
+        LimitName = string.Empty;
+    }
+
+    /// <summary>Creates the exception with a message and the exception that caused it.</summary>
+    /// <param name="message">What went wrong.</param>
+    /// <param name="innerException">The cause.</param>
+    public PriceListTooLargeException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+        LimitName = string.Empty;
+    }
+
+    internal PriceListTooLargeException(string limitName, long limit, string message)
+        : base(message)
+    {
+        LimitName = limitName;
+        Limit = limit;
+    }
+
+    /// <summary>The <see cref="ImportOptions"/> setting that was exceeded: "MaxBytes" or "MaxRows".</summary>
+    public string LimitName { get; }
+
+    /// <summary>That setting's value: bytes for MaxBytes (the uncompressed limit for a zip bomb), rows for MaxRows.</summary>
+    public long Limit { get; }
 }

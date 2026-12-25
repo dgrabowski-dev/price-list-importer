@@ -69,7 +69,7 @@ public sealed class CsvTests
     [Fact]
     public void Row_numbers_count_lines_from_one()
     {
-        var (rows, _) = CsvSource.Parse("a,b\n\"multi\nline\",c\nd,e");
+        var (rows, _) = CsvSource.Parse("a,b\n\"multi\nline\",c\nd,e", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal([1, 2, 4], rows.Select(r => r.Number));
     }

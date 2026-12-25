@@ -1,16 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- Both current LTS releases. Clear the repo-wide single target first. -->
+    <!-- .NET 10 (LTS) and .NET 8: past end of support since November 2026, but still widely deployed, and dropping
+         a target would be a breaking change. Add net11.0 once .NET 11 is released. Clear the repo-wide single target first. -->
     <TargetFramework></TargetFramework>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <RootNamespace>PriceListImporter</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
     <PackageId>PriceListImporter</PackageId>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Authors>Dawid</Authors>
-    <Description>Reads messy supplier price lists (CSV and XLSX): finds the header row, works out which columns hold the part code, description and price, parses prices in any common format, and reports every row it could not read.</Description>
-    <PackageTags>csv;xlsx;excel;import;price-list;spreadsheet</PackageTags>
+    <Description>Reads messy supplier price lists (CSV and XLSX): finds the header row, works out which columns hold the part code, description, price, pack size, barcode, VAT rate and brand, parses prices in any common format, and reports every row it could not read. Async, with size limits and zip-bomb protection for uploads.</Description>
+    <PackageTags>csv;xlsx;excel;import;price-list;spreadsheet;gtin;ean;barcode;supplier</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/dgrabowski-dev/price-list-importer</PackageProjectUrl>
@@ -25,9 +26,10 @@
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
 
-    <!-- Fails the pack if the package breaks compatibility between its own target frameworks.
-         After 1.0.0 ships, set PackageValidationBaselineVersion to compare against the released package too. -->
+    <!-- Fails the pack if the package breaks compatibility between its own target frameworks, or with the
+         released baseline below: a 1.x release must stay binary compatible with 1.0.0. -->
     <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup>

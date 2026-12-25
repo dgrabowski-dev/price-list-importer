@@ -4,35 +4,61 @@ using PriceListImporter.Reading;
 namespace PriceListImporter.Analysis;
 
 /// <summary>
-/// Finds the header row and the column for each field. Headers win when they match; any field still unmatched
-/// is chosen from the remaining columns by what their values look like.
+/// Finds the header row and the column for each field. Columns the caller fixed come first, then headers; any core field still
+/// unmatched is chosen from the remaining columns by what its values look like. Optional fields come from headers only, except the
+/// barcode, whose check digit makes it recognisable by content.
 /// </summary>
+/// <remarks>
+/// The core fields (part code, description, price) are detected first and exactly as in 1.0: they alone decide the header row, and
+/// the optional fields only get the columns they leave. So a file that imported with 1.0 gives the same part codes, descriptions and
+/// prices. The barcode may share the part code's column, when the part codes are themselves GTINs.
+/// </remarks>
 internal static class ColumnDetector
 {
-    private static readonly Field[] Fields = [Field.PartCode, Field.Description, Field.Price];
+    internal static readonly Field[] CoreFields = [Field.PartCode, Field.Description, Field.Price];
+    internal static readonly Field[] OptionalFields = [Field.PackSize, Field.Barcode, Field.VatRate, Field.Brand];
+    private static readonly Field[] AllFields = [.. CoreFields, .. OptionalFields];
+
+    /// <summary>Barcodes are chosen by content only when nearly every value is a valid GTIN.</summary>
+    private const double BarcodeContentThreshold = 0.8;
 
     public sealed record Detection(int? HeaderIndex, IReadOnlyList<ColumnMatch> Columns, char DecimalSeparator);
 
     public static Detection Detect(IReadOnlyList<RawRow> rows, ImportOptions options)
     {
-        var (headerIndex, headerMatches) = FindHeader(rows, options);
+        var fixedColumns = options.Overrides.Where(o => o.Value.Column is not null).ToDictionary(o => o.Key, o => o.Value.Column!.Value);
+        var headerOverrides = options.Overrides.Where(o => o.Value.Header is not null).ToDictionary(o => o.Key, o => o.Value.Header!);
+
+        var (headerIndex, headerMatches) = FindHeader(rows, options, fixedColumns, headerOverrides);
         var matches = headerMatches.ToDictionary(m => m.Field);
 
         var dataStart = headerIndex is { } h ? h + 1 : FirstDataRow(rows);
         if (headerIndex is null && dataStart + 1 < rows.Count && LooksLikeHeader(rows[dataStart], rows[dataStart + 1]))
         {
             headerIndex = dataStart++; // a header whose names we do not know, such as "Art.-Nr.;Bezeichnung;Preis netto"
+            foreach (var match in MatchOverriddenHeaders(rows[headerIndex.Value], headerOverrides, fixedColumns.Values))
+            {
+                matches[match.Field] = match;
+            }
+        }
+
+        string? HeaderAt(int column) => headerIndex is { } hi && rows[hi][column].Text.Trim() is { Length: > 0 } text ? text : null;
+
+        foreach (var (field, column) in fixedColumns)
+        {
+            matches[field] = new ColumnMatch(field, column, HeaderAt(column), 1.0, MatchMethod.Override, $"Set to column {ColumnMatch.ToLetter(column)} by ImportOptions.UseColumn.");
         }
 
         var sample = rows.Skip(dataStart).Where(r => r.NonBlankCount >= 2).Take(options.SampleRows).ToList();
         var width = rows.Count == 0 ? 0 : rows.Max(r => r.Cells.Count);
         var profiles = Enumerable.Range(0, width).Select(c => ColumnProfile.Of(c, sample)).ToList();
-
-        // Content matching, best-scoring field first, each column used once.
         var taken = matches.Values.Select(m => m.Column).ToHashSet();
+
+        // Content matching for the core fields, best-scoring field first, each column used once. Fields the caller pinned to a header
+        // are never guessed: if that header is missing, the field is missing.
         var candidates =
-            from field in Fields
-            where !matches.ContainsKey(field)
+            from field in CoreFields
+            where !matches.ContainsKey(field) && !headerOverrides.ContainsKey(field)
             from profile in profiles
             where !taken.Contains(profile.Column)
             let score = profile.Score(field)
@@ -44,46 +70,142 @@ internal static class ColumnDetector
         {
             if (!matches.ContainsKey(field) && taken.Add(profile.Column))
             {
-                var header = headerIndex is { } hi ? rows[hi][profile.Column].Text.Trim() : null;
-                matches[field] = new ColumnMatch(field, profile.Column, string.IsNullOrEmpty(header) ? null : header, Math.Round(score.Value, 2), MatchMethod.Content, score.Reason);
+                matches[field] = new ColumnMatch(field, profile.Column, HeaderAt(profile.Column), Math.Round(score.Value, 2), MatchMethod.Content, score.Reason);
+            }
+        }
+
+        // Only now the optional fields, from the columns the core fields left: the core columns are exactly what 1.0 chose.
+        if (headerIndex is { } headerRow)
+        {
+            foreach (var match in MatchOptionalHeaders(rows[headerRow], options, taken, matches.Keys.Concat(options.Overrides.Keys).ToHashSet()))
+            {
+                matches[match.Field] = match;
+                taken.Add(match.Column);
+            }
+        }
+
+        if (!matches.ContainsKey(Field.Barcode) && !options.Overrides.ContainsKey(Field.Barcode))
+        {
+            var threshold = Math.Max(options.MinimumConfidence, BarcodeContentThreshold);
+            var best = profiles
+                .Where(p => !taken.Contains(p.Column))
+                .Select(p => (Profile: p, Score: p.Score(Field.Barcode)))
+                .Where(s => s.Score.Value >= threshold)
+                .OrderByDescending(s => s.Score.Value)
+                .FirstOrDefault();
+            if (best.Profile is { } barcode)
+            {
+                matches[Field.Barcode] = new ColumnMatch(Field.Barcode, barcode.Column, HeaderAt(barcode.Column), Math.Round(best.Score.Value, 2), MatchMethod.Content, best.Score.Reason);
+            }
+
+            // Some suppliers identify items only by EAN, so the part code column is the barcode column too.
+            else if (matches.TryGetValue(Field.PartCode, out var code) && profiles.ElementAtOrDefault(code.Column)?.Score(Field.Barcode) is { } shared && shared.Value >= threshold)
+            {
+                matches[Field.Barcode] = new ColumnMatch(Field.Barcode, code.Column, code.Header, Math.Round(shared.Value, 2), MatchMethod.Content, "The part codes are barcodes: " + shared.Reason);
             }
         }
 
         var decimalSeparator = matches.TryGetValue(Field.Price, out var price) ? profiles.ElementAtOrDefault(price.Column)?.DecimalSeparator ?? '.' : '.';
-        return new Detection(headerIndex, Fields.Where(matches.ContainsKey).Select(f => matches[f]).ToList(), decimalSeparator);
+        return new Detection(headerIndex, AllFields.Where(matches.ContainsKey).Select(f => matches[f]).ToList(), decimalSeparator);
     }
 
-    /// <summary>The row in the first <see cref="ImportOptions.HeaderSearchRows"/> that names the most fields (at least two).</summary>
-    private static (int? Index, List<ColumnMatch> Matches) FindHeader(IReadOnlyList<RawRow> rows, ImportOptions options)
+    /// <summary>
+    /// The row in the first <see cref="ImportOptions.HeaderSearchRows"/> that names the most core fields (at least two), or, before
+    /// that, the row holding a header the caller named.
+    /// </summary>
+    private static (int? Index, List<ColumnMatch> Matches) FindHeader(IReadOnlyList<RawRow> rows, ImportOptions options, Dictionary<Field, int> fixedColumns, Dictionary<Field, string> headerOverrides)
     {
-        (int? Index, List<ColumnMatch> Matches) best = (null, []);
+        // The row is chosen on the core fields alone (as in 1.0), so an optional header can never change which row is the header.
+        (int? Index, int Score) best = (null, 0);
         for (var i = 0; i < Math.Min(rows.Count, options.HeaderSearchRows); i++)
         {
-            var matches = MatchHeaders(rows[i], options);
-            if (matches.Count >= 2 && matches.Count > best.Matches.Count)
+            var matches = MatchHeaders(rows[i], options, fixedColumns, headerOverrides);
+            var overridden = matches.Count(m => m.Method == MatchMethod.Override);
+            var core = matches.Count(m => m.Method == MatchMethod.Header);
+            var score = (overridden * 100) + core;
+            if ((overridden > 0 || core >= 2) && score > best.Score)
             {
-                best = (i, matches);
+                best = (i, score);
             }
         }
 
-        return best;
+        return best.Index is { } index ? (index, MatchHeaders(rows[index], options, fixedColumns, headerOverrides)) : (null, []);
     }
 
-    private static List<ColumnMatch> MatchHeaders(RawRow row, ImportOptions options)
+    /// <summary>Optional fields by header, among the columns still free, best match first.</summary>
+    private static List<ColumnMatch> MatchOptionalHeaders(RawRow row, ImportOptions options, HashSet<int> taken, HashSet<Field> done)
     {
         var scored = new List<(Field Field, int Column, double Score, string Synonym)>();
         for (var column = 0; column < row.Cells.Count; column++)
         {
             var text = row[column].Text;
-            if (row[column].IsNumber || string.IsNullOrWhiteSpace(text) || text.Length > 60)
+            if (taken.Contains(column) || row[column].IsNumber || string.IsNullOrWhiteSpace(text) || text.Length > 60)
             {
                 continue;
             }
 
             var normalised = HeaderText.Normalise(text);
             var words = string.Join(' ', HeaderText.Words(text));
-            foreach (var field in Fields)
+            foreach (var field in OptionalFields.Where(f => !done.Contains(f)))
             {
+                foreach (var synonym in options.Synonyms.TryGetValue(field, out var list) ? list : [])
+                {
+                    var score = normalised == HeaderText.Normalise(synonym) ? 1.0 : ContainsPhrase(words, string.Join(' ', HeaderText.Words(synonym))) ? 0.8 : 0;
+                    if (score > 0)
+                    {
+                        scored.Add((field, column, score, synonym));
+                    }
+                }
+            }
+        }
+
+        var matches = new List<ColumnMatch>();
+        foreach (var (field, column, score, synonym) in scored.OrderByDescending(s => s.Score).ThenBy(s => s.Column).ThenBy(s => Array.IndexOf(AllFields, s.Field)))
+        {
+            if (matches.All(m => m.Field != field && m.Column != column))
+            {
+                var header = row[column].Text.Trim();
+                matches.Add(new ColumnMatch(field, column, header, score, MatchMethod.Header, score == 1.0
+                    ? $"Header \"{header}\" is a known name for {Describe(field)}."
+                    : $"Header \"{header}\" contains \"{synonym}\"."));
+            }
+        }
+
+        return matches;
+    }
+
+    /// <summary>The core fields by synonym, as in 1.0, plus any field whose header the caller named.</summary>
+    private static List<ColumnMatch> MatchHeaders(RawRow row, ImportOptions options, Dictionary<Field, int> fixedColumns, Dictionary<Field, string> headerOverrides)
+    {
+        var scored = new List<(Field Field, int Column, double Score, string Synonym)>();
+        var reserved = fixedColumns.Values.ToHashSet();
+        for (var column = 0; column < row.Cells.Count; column++)
+        {
+            var text = row[column].Text;
+            if (reserved.Contains(column) || row[column].IsNumber || string.IsNullOrWhiteSpace(text) || text.Length > 60)
+            {
+                continue;
+            }
+
+            var normalised = HeaderText.Normalise(text);
+            var words = string.Join(' ', HeaderText.Words(text));
+            foreach (var field in AllFields)
+            {
+                if (fixedColumns.ContainsKey(field) || (!CoreFields.Contains(field) && !headerOverrides.ContainsKey(field)))
+                {
+                    continue;
+                }
+
+                if (headerOverrides.TryGetValue(field, out var wanted))
+                {
+                    if (normalised == HeaderText.Normalise(wanted))
+                    {
+                        scored.Add((field, column, 2.0, wanted)); // the caller said so: beats any synonym
+                    }
+
+                    continue;
+                }
+
                 foreach (var synonym in options.Synonyms.TryGetValue(field, out var list) ? list : [])
                 {
                     var target = HeaderText.Normalise(synonym);
@@ -100,18 +222,39 @@ internal static class ColumnDetector
 
         // Best pairs first, so "Unit Price" (exact) beats "Price ex VAT" (partial) and "Description" is not taken by "item".
         var matches = new List<ColumnMatch>();
-        foreach (var (field, column, score, synonym) in scored.OrderByDescending(s => s.Score).ThenBy(s => s.Column))
+        foreach (var (field, column, score, synonym) in scored.OrderByDescending(s => s.Score).ThenBy(s => s.Column).ThenBy(s => Array.IndexOf(AllFields, s.Field)))
         {
             if (matches.All(m => m.Field != field && m.Column != column))
             {
                 var header = row[column].Text.Trim();
-                matches.Add(new ColumnMatch(field, column, header, score, MatchMethod.Header, score == 1.0
-                    ? $"Header \"{header}\" is a known name for {Describe(field)}."
-                    : $"Header \"{header}\" contains \"{synonym}\"."));
+                matches.Add(score > 1.0
+                    ? new ColumnMatch(field, column, header, 1.0, MatchMethod.Override, $"Header \"{header}\" was chosen by ImportOptions.UseHeader.")
+                    : new ColumnMatch(field, column, header, score, MatchMethod.Header, score == 1.0
+                        ? $"Header \"{header}\" is a known name for {Describe(field)}."
+                        : $"Header \"{header}\" contains \"{synonym}\"."));
             }
         }
 
         return matches;
+    }
+
+    /// <summary>For a header row recognised by its shape: the columns whose header the caller named.</summary>
+    private static IEnumerable<ColumnMatch> MatchOverriddenHeaders(RawRow header, Dictionary<Field, string> headerOverrides, IEnumerable<int> reservedColumns)
+    {
+        var reserved = reservedColumns.ToHashSet();
+        foreach (var (field, wanted) in headerOverrides)
+        {
+            for (var column = 0; column < header.Cells.Count; column++)
+            {
+                if (!reserved.Contains(column) && HeaderText.Normalise(header[column].Text) == HeaderText.Normalise(wanted))
+                {
+                    reserved.Add(column);
+                    var text = header[column].Text.Trim();
+                    yield return new ColumnMatch(field, column, text, 1.0, MatchMethod.Override, $"Header \"{text}\" was chosen by ImportOptions.UseHeader.");
+                    break;
+                }
+            }
+        }
     }
 
     private static bool ContainsPhrase(string words, string phrase) =>
@@ -141,7 +284,11 @@ internal static class ColumnDetector
     {
         Field.PartCode => "a part code",
         Field.Description => "a description",
-        _ => "a price",
+        Field.Price => "a price",
+        Field.PackSize => "a pack size",
+        Field.Barcode => "a barcode",
+        Field.VatRate => "a VAT rate",
+        _ => "a brand",
     };
 
     /// <summary>What a column's sample values look like.</summary>
@@ -155,6 +302,7 @@ internal static class ColumnDetector
         private int codeLike;
         private int withSpaces;
         private int withLetters;
+        private int barcodes;
         private long totalLength;
         private readonly HashSet<string> distinct = new(StringComparer.OrdinalIgnoreCase);
 
@@ -190,6 +338,7 @@ internal static class ColumnDetector
                 profile.withSpaces += text.Contains(' ', StringComparison.Ordinal) ? 1 : 0;
                 profile.withLetters += text.Any(char.IsLetter) ? 1 : 0;
                 profile.codeLike += IsCodeLike(text) ? 1 : 0;
+                profile.barcodes += OptionalValues.TryParseBarcode(cell, out _) ? 1 : 0;
                 if (PriceParser.TryParse(cell, profile.DecimalSeparator, out var value, out _) && value >= 0)
                 {
                     profile.prices++;
@@ -227,12 +376,21 @@ internal static class ColumnDetector
                         return (value, $"{Percent(Ratio(codeLike))} of values look like codes, {Percent(unique)} unique.");
                     }
 
-                default:
+                case Field.Barcode:
+                    {
+                        var value = Ratio(barcodes) * fill;
+                        return (value, $"{Percent(Ratio(barcodes))} of values are GTIN barcodes with a valid check digit.");
+                    }
+
+                case Field.Description:
                     {
                         var averageLength = (double)totalLength / nonBlank;
                         var value = Ratio(withLetters) * Math.Min(1.0, averageLength / 10) * (0.5 + (0.5 * Ratio(withSpaces))) * fill;
                         return (value, $"{Percent(Ratio(withLetters))} of values are text, {averageLength:0} characters on average.");
                     }
+
+                default:
+                    return (0, string.Empty); // the other optional fields are found by header only
             }
         }
 
