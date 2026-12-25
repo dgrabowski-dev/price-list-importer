@@ -217,6 +217,8 @@ For uploads:
   values to CSV or Excel later, escape cells starting with `=`, `+`, `-` or `@` there (CSV injection); HTML-encode them for a web
   page, as with any user input.
 
+To report a vulnerability, see [SECURITY.md](https://github.com/dgrabowski-dev/price-list-importer/blob/main/SECURITY.md).
+
 ## Versioning and compatibility
 
 I treat the public API as a promise, so:
@@ -236,6 +238,14 @@ I treat the public API as a promise, so:
 - **Dates in XLSX** are returned as their serial number if a date ends up in a text field. The fields read here should not hold dates.
 - **No `.xls` (BIFF) or `.ods`**: the user is told to re-save.
 - **Content detection needs at least two data rows** to be confident. A one-row headerless file will often report missing fields.
+
+## Support
+
+I maintain this in my spare time.
+
+- **Bugs and questions:** [open an issue](https://github.com/dgrabowski-dev/price-list-importer/issues/new/choose). An anonymised sample file gets the fastest fix. I usually reply within a week.
+- **Security problems:** report them privately, as [SECURITY.md](https://github.com/dgrabowski-dev/price-list-importer/blob/main/SECURITY.md) explains, not in a public issue.
+- **Fixes go into the latest 1.x release**, which stays binary compatible, so upgrading is the way to get them.
 
 ## Licence
 

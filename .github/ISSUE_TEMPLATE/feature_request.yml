@@ -1,0 +1,21 @@
+name: Feature request
+description: A field, file format, price format or option you'd like supported.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem first, for example "our suppliers send a minimum order quantity column and I need it".
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: A few anonymised rows or header names, if it's about reading something.
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What you do today
+      description: A workaround you use now, such as `UseHeader` or `IncludeOtherColumns`, if there is one.

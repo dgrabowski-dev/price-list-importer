@@ -1,0 +1,54 @@
+name: Bug report
+description: A file is read wrongly, a row is rejected that shouldn't be, or the library throws.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! A sample file is the fastest way to a fix: **remove or change anything confidential** (prices and
+        names can be made up, as long as the layout stays the same). Security problems go to the
+        [private report](https://github.com/dgrabowski-dev/price-list-importer/security/advisories/new) instead.
+  - type: input
+    id: version
+    attributes:
+      label: PriceListImporter version
+      placeholder: "1.2.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: File format
+      options: [CSV, XLSX]
+    validations:
+      required: true
+  - type: dropdown
+    id: api
+    attributes:
+      label: Which API
+      options: ["Read / ReadAsync (whole file)", "OpenAsync / ReadRowsAsync (streaming)", Both]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: For example "the price column was taken from column D, but prices are in column F".
+    validations:
+      required: true
+  - type: textarea
+    id: columns
+    attributes:
+      label: What the library detected
+      description: "Paste `result.Columns` (each match explains why it was chosen) and the first few `result.Problems`."
+      render: text
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample file
+      description: Drag an anonymised file here (zip it if GitHub refuses the type), or paste the first 15 lines of a CSV.
+  - type: input
+    id: dotnet
+    attributes:
+      label: .NET version and OS
+      placeholder: ".NET 10, Windows 11"
