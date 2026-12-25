@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write # create the GitHub release
+  id-token: write # NuGet Trusted Publishing: exchange GitHub's OIDC token for a short-lived API key
 
 jobs:
   release:
@@ -26,8 +27,14 @@ jobs:
           test "v$project" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME but project version is $project"; exit 1; }
       - run: dotnet test tests/PriceListImporter.Tests --configuration Release
       - run: dotnet pack src/PriceListImporter --configuration Release --output artifacts
+      # Trusted Publishing: no stored API key. The key below is valid for one hour, so log in just before pushing.
+      - name: NuGet login (OIDC to temporary API key)
+        uses: NuGet/login@v1
+        id: nuget-login
+        with:
+          user: ${{ secrets.NUGET_USER }} # nuget.org profile name, not the email address
       - name: Push to NuGet
-        run: dotnet nuget push "artifacts/*.nupkg" --api-key "${{ secrets.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        run: dotnet nuget push "artifacts/*.nupkg" --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
       - name: GitHub release with this version's changelog
         env:
           GH_TOKEN: ${{ github.token }}

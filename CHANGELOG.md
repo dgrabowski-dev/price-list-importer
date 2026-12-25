@@ -4,7 +4,9 @@ All notable changes to this package. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
-First release, to be published as 1.0.0.
+## [1.0.0] - 2026-12-25
+
+First release.
 
 ### Added
 
