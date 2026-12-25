@@ -4,6 +4,26 @@ All notable changes to this package. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-25
+
+Hardening against hostile uploads, found by testing 1.1.0 with crafted files. No API changes; files that imported with 1.1.0
+import the same way.
+
+### Fixed
+
+- A CSV line with millions of delimiters (9 MB of commas took 9 seconds and 4 GB of allocations) is now refused past Excel's
+  16,384 columns with `InvalidDataException`, as XLSX already was.
+- Very wide files: header matching allocated two strings per cell and synonym (a 9 MB file of 8,000-column rows allocated
+  4.8 GB). It now allocates 10× less, and column profiling samples at most 200,000 cells. Files up to 1,000 columns are sampled
+  as before.
+- Cancellation is checked on every XLSX row and every 256 CSV rows, rather than every 4,096, so a timeout stops a sheet of very
+  wide rows promptly.
+- Cells longer than any price or barcode are rejected before they are copied.
+
+### Added
+
+- A Security section in the README: what was tested, and how to size `MaxBytes` for uploads.
+
 ## [1.1.0] - 2026-12-25
 
 Binary compatible with 1.0.0 (checked by package validation against the published package). Files that imported with 1.0.0 give

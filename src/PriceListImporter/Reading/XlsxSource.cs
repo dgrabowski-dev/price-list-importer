@@ -74,10 +74,7 @@ internal static class XlsxSource
                 throw new PriceListTooLargeException(nameof(ImportOptions.MaxRows), options.MaxRows, string.Create(CultureInfo.InvariantCulture, $"The sheet has more than {options.MaxRows:N0} rows (ImportOptions.MaxRows)."));
             }
 
-            if (rows.Count % 4096 == 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
+            cancellationToken.ThrowIfCancellationRequested(); // per row: a row can hold 16,384 cells, so every 4,096 rows was too coarse
 
             var row = (Row)reader.LoadCurrentElement()!;
             var number = (int?)row.RowIndex?.Value ?? nextRow;

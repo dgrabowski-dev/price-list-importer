@@ -139,12 +139,34 @@ XLSX is slower because Open XML parsing dominates. Worksheet rows are streamed, 
 
 Run back to back against 1.0.0 on the same files, 1.1.0 was about 5–15% slower on CSV and 0–10% on XLSX (the runs are noisy). It does more work: the benchmark file has a `Pack` column, which 1.1.0 now parses on every row and 1.0.0 ignored, and each `PriceRow` carries the new optional fields (about 5 MB more for 100,000 rows).
 
+## Security
+
+The library only reads: it opens no files other than the path you pass, makes no network calls, uses no reflection or regexes,
+and evaluates no formulas. I tested it against hostile files, and the tests keep those cases covered:
+
+| Attack | What happens |
+|---|---|
+| XXE (`<!ENTITY x SYSTEM "file:///etc/passwd">`), billion laughs | Refused: the XML reader prohibits DTDs, so nothing is read or fetched (`InvalidDataException`) |
+| XLSX zip bomb, including one that lies about its sizes | Refused from the zip directory, and again while reading, at 10 × `MaxBytes` (`PriceListTooLargeException`) |
+| A cell at column `ZZZZZZ`, or a CSV line of millions of commas | Refused past Excel's 16,384 columns (`InvalidDataException`) |
+| Huge cells, unclosed quotes, millions of blank lines | Bounded by `MaxBytes` and `MaxRows` |
+
+For uploads:
+
+- **Set `MaxBytes` to what your suppliers really send**, not the 100 MB default. In my worst-case tests a CSV allocated about
+  55 × its size (normal files 20–35 ×), and an XLSX, which may expand to 10 × `MaxBytes` of XML, about 20 × that XML and up to
+  0.7 s of CPU per MB of `MaxBytes`. A 1–5 MB limit covers almost every price list.
+- **Pass the request's `CancellationToken`**, with a timeout if you have one. Reading stops at the next row.
+- **Values come back as the supplier wrote them.** A description like `=HYPERLINK(…)` is returned unchanged. If you write the
+  values to CSV or Excel later, escape cells starting with `=`, `+`, `-` or `@` there (CSV injection); HTML-encode them for a web
+  page, as with any user input.
+
 ## Versioning and compatibility
 
 I treat the public API as a promise, so:
 
 - [Semantic versioning](https://semver.org). The public API is tracked in [`PublicAPI.Shipped.txt`](src/PriceListImporter/PublicAPI.Shipped.txt) and `PublicAPI.Unshipped.txt` by Microsoft's PublicApiAnalyzers, so **any change to the public surface fails the build** until it is declared. Breaking changes show up in review, not after release.
-- Package validation checks the net8.0 and net10.0 builds expose the same API, and compares every 1.x package with the published 1.0.0, so a 1.x release can't break code compiled against an earlier one. The tests run on both targets.
+- Package validation checks the net8.0 and net10.0 builds expose the same API, and compares each release with the previous published one, so a 1.x release can't break code compiled against an earlier one. The tests run on both targets.
 - Symbols (`.snupkg`) and Source Link are published, so you can step into the library's code when debugging.
 - Release notes: [CHANGELOG.md](CHANGELOG.md).
 

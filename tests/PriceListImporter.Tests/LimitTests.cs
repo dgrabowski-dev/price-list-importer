@@ -8,6 +8,38 @@ namespace PriceListImporter.Tests;
 public sealed class LimitTests
 {
     [Fact]
+    public void A_csv_as_wide_as_excel_allows_is_read()
+    {
+        var padding = new string(',', 16_384 - 3);
+        var result = Files.Csv($"Code,Description,Price{padding}\nA1,Widget,1.00{padding}\nA2,Gadget,2.00{padding}\n");
+
+        Assert.Equal(["A1", "A2"], result.Rows.Select(r => r.PartCode));
+    }
+
+    [Fact]
+    public void A_csv_wider_than_excel_allows_is_refused_quickly()
+    {
+        // 9 MB of commas was 9 million cells: seconds of CPU and gigabytes of allocations from a small upload.
+        var text = "Code,Description,Price\nA1,Widget,1.00" + new string(',', 9_000_000);
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var error = Assert.Throws<InvalidDataException>(() => Files.Csv(text));
+
+        Assert.Contains("more than 16,384 columns", error.Message, StringComparison.Ordinal);
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(2), $"Took {started.Elapsed}.");
+    }
+
+    [Fact]
+    public void Commas_inside_a_semicolon_file_do_not_count_against_the_column_limit()
+    {
+        var commas = new string(',', 20_000);
+        var result = Files.Csv($"Code;Description;Price\nA1;\"Widget{commas}\";1,00\nA2;Gadget;2,00\n");
+
+        Assert.Equal(';', result.Source.Delimiter);
+        Assert.Equal([1.00m, 2.00m], result.Rows.Select(r => r.Price));
+    }
+
+    [Fact]
     public void The_defaults_allow_any_realistic_price_list()
     {
         var options = new ImportOptions();
@@ -128,6 +160,39 @@ public sealed class LimitTests
         var result = Files.Bytes(bytes, new ImportOptions { RequireDescription = false });
 
         Assert.Empty(result.Rows);
+    }
+
+    [Fact]
+    public async Task Cancelling_stops_a_slow_wide_workbook_promptly()
+    {
+        // 300 rows of 16,000 cells: a few hundred KB of zip that takes seconds to parse. Cancellation used to be checked every 4,096
+        // rows, so a request timeout could not stop it.
+        using var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            void Add(string name, string body)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                writer.Write(body);
+            }
+
+            const string Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            const string Rels = "http://schemas.openxmlformats.org/package/2006/relationships";
+            const string Doc = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            Add("[Content_Types].xml", $"""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>""");
+            Add("_rels/.rels", $"""<Relationships xmlns="{Rels}"><Relationship Id="rId1" Type="{Doc}/officeDocument" Target="xl/workbook.xml"/></Relationships>""");
+            Add("xl/workbook.xml", $"""<workbook xmlns="{Main}" xmlns:r="{Doc}"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>""");
+            Add("xl/_rels/workbook.xml.rels", $"""<Relationships xmlns="{Rels}"><Relationship Id="rId1" Type="{Doc}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""");
+            var row = string.Concat(Enumerable.Repeat("<c><v>1</v></c>", 16_000));
+            Add("xl/worksheets/sheet1.xml", $"""<worksheet xmlns="{Main}"><sheetData>{string.Concat(Enumerable.Range(1, 300).Select(r => $"<row r=\"{r}\">{row}</row>"))}</sheetData></worksheet>""");
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        var started = System.Diagnostics.Stopwatch.StartNew();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PriceListReader.ReadAsync(new MemoryStream(stream.ToArray()), cancellationToken: timeout.Token));
+
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(2), $"Took {started.Elapsed}.");
     }
 
     private static byte[] XlsxWithCellAt(string reference)

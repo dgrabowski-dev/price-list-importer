@@ -16,6 +16,9 @@ internal static class PriceParser
         ("GBP", "GBP"), ("EUR", "EUR"), ("USD", "USD"), ("PLN", "PLN"), ("CHF", "CHF"), ("SEK", "SEK"), ("NOK", "NOK"), ("DKK", "DKK"),
     ];
 
+    /// <summary>Longer than any price: decimal holds 29 digits, and thousands separators, a currency and spaces add at most this much.</summary>
+    private const int MaxPriceLength = 64;
+
     public static bool TryParse(Reading.Cell cell, char decimalSeparator, out decimal value, out string? currency)
     {
         currency = null;

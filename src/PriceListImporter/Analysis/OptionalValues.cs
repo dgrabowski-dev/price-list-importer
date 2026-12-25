@@ -61,6 +61,11 @@ internal static class OptionalValues
     public static bool TryParseBarcode(Cell cell, out string? gtin)
     {
         gtin = null;
+        if (cell.Text.Length > 40)
+        {
+            return false; // 14 digits at most, even with spaces or hyphens between groups
+        }
+
         string digits;
         if (cell.IsNumber)
         {

@@ -18,9 +18,9 @@ internal static class CsvSource
                 throw new PriceListTooLargeException(nameof(ImportOptions.MaxRows), maxRows, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"The file has more than {maxRows:N0} rows (ImportOptions.MaxRows)."));
             }
 
-            if (rows.Count % 4096 == 0)
+            if (rows.Count % 256 == 0)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                cancellationToken.ThrowIfCancellationRequested(); // 256 rows of up to 16,384 cells
             }
 
             rows.Add(row);
@@ -39,7 +39,16 @@ internal static class CsvSource
         var bestScore = 0.0;
         foreach (var candidate in Candidates)
         {
-            var widths = Split(text, candidate).Take(30).Select(r => r.Cells.Count).Where(w => w > 1).ToList();
+            List<int> widths;
+            try
+            {
+                widths = Split(text, candidate).Take(30).Select(r => r.Cells.Count).Where(w => w > 1).ToList();
+            }
+            catch (InvalidDataException)
+            {
+                continue; // wider than Excel allows on this delimiter, so it isn't this one
+            }
+
             if (widths.Count == 0)
             {
                 continue;
@@ -94,6 +103,13 @@ internal static class CsvSource
             }
             else if (c == delimiter)
             {
+                // Excel's limit, as for XLSX. Without it, 10 MB of commas is 10 million cells and gigabytes of column profiles.
+                if (cells.Count == ImportOptions.MaxColumnIndex)
+                {
+                    throw new InvalidDataException(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                        $"Line {rowStartLine} has more than {ImportOptions.MaxColumnIndex + 1:N0} columns, Excel's limit."));
+                }
+
                 cells.Add(new Cell(field.ToString()));
                 field.Clear();
             }

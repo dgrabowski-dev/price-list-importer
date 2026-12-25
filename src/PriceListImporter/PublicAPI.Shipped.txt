@@ -1,4 +1,16 @@
 #nullable enable
+override PriceListImporter.ColumnMatch.Equals(object? obj) -> bool
+override PriceListImporter.ColumnMatch.GetHashCode() -> int
+override PriceListImporter.ColumnMatch.ToString() -> string!
+override PriceListImporter.PriceRow.Equals(object? obj) -> bool
+override PriceListImporter.PriceRow.GetHashCode() -> int
+override PriceListImporter.PriceRow.ToString() -> string!
+override PriceListImporter.RowProblem.Equals(object? obj) -> bool
+override PriceListImporter.RowProblem.GetHashCode() -> int
+override PriceListImporter.RowProblem.ToString() -> string!
+override PriceListImporter.SourceInfo.Equals(object? obj) -> bool
+override PriceListImporter.SourceInfo.GetHashCode() -> int
+override PriceListImporter.SourceInfo.ToString() -> string!
 PriceListImporter.ColumnMatch
 PriceListImporter.ColumnMatch.<Clone>$() -> PriceListImporter.ColumnMatch!
 PriceListImporter.ColumnMatch.Column.get -> int
@@ -18,9 +30,13 @@ PriceListImporter.ColumnMatch.Method.init -> void
 PriceListImporter.ColumnMatch.Reason.get -> string!
 PriceListImporter.ColumnMatch.Reason.init -> void
 PriceListImporter.Field
+PriceListImporter.Field.Barcode = 4 -> PriceListImporter.Field
+PriceListImporter.Field.Brand = 6 -> PriceListImporter.Field
 PriceListImporter.Field.Description = 1 -> PriceListImporter.Field
+PriceListImporter.Field.PackSize = 3 -> PriceListImporter.Field
 PriceListImporter.Field.PartCode = 0 -> PriceListImporter.Field
 PriceListImporter.Field.Price = 2 -> PriceListImporter.Field
+PriceListImporter.Field.VatRate = 5 -> PriceListImporter.Field
 PriceListImporter.ImportOptions
 PriceListImporter.ImportOptions.DefaultCurrency.get -> string?
 PriceListImporter.ImportOptions.DefaultCurrency.set -> void
@@ -29,6 +45,12 @@ PriceListImporter.ImportOptions.Delimiter.set -> void
 PriceListImporter.ImportOptions.HeaderSearchRows.get -> int
 PriceListImporter.ImportOptions.HeaderSearchRows.set -> void
 PriceListImporter.ImportOptions.ImportOptions() -> void
+PriceListImporter.ImportOptions.IncludeOtherColumns.get -> bool
+PriceListImporter.ImportOptions.IncludeOtherColumns.set -> void
+PriceListImporter.ImportOptions.MaxBytes.get -> long
+PriceListImporter.ImportOptions.MaxBytes.set -> void
+PriceListImporter.ImportOptions.MaxRows.get -> int
+PriceListImporter.ImportOptions.MaxRows.set -> void
 PriceListImporter.ImportOptions.MinimumConfidence.get -> double
 PriceListImporter.ImportOptions.MinimumConfidence.set -> void
 PriceListImporter.ImportOptions.RequireDescription.get -> bool
@@ -38,6 +60,8 @@ PriceListImporter.ImportOptions.SampleRows.set -> void
 PriceListImporter.ImportOptions.SheetName.get -> string?
 PriceListImporter.ImportOptions.SheetName.set -> void
 PriceListImporter.ImportOptions.Synonyms.get -> System.Collections.Generic.IDictionary<PriceListImporter.Field, System.Collections.Generic.IList<string!>!>!
+PriceListImporter.ImportOptions.UseColumn(PriceListImporter.Field field, string! columnLetter) -> PriceListImporter.ImportOptions!
+PriceListImporter.ImportOptions.UseHeader(PriceListImporter.Field field, string! header) -> PriceListImporter.ImportOptions!
 PriceListImporter.ImportResult
 PriceListImporter.ImportResult.ColumnFor(PriceListImporter.Field field) -> PriceListImporter.ColumnMatch?
 PriceListImporter.ImportResult.Columns.get -> System.Collections.Generic.IReadOnlyList<PriceListImporter.ColumnMatch!>!
@@ -47,18 +71,34 @@ PriceListImporter.ImportResult.Rows.get -> System.Collections.Generic.IReadOnlyL
 PriceListImporter.ImportResult.SkippedRows.get -> int
 PriceListImporter.ImportResult.Source.get -> PriceListImporter.SourceInfo!
 PriceListImporter.ImportResult.Succeeded.get -> bool
+PriceListImporter.ImportResult.Warnings.get -> System.Collections.Generic.IReadOnlyList<PriceListImporter.RowProblem!>!
 PriceListImporter.MatchMethod
 PriceListImporter.MatchMethod.Content = 1 -> PriceListImporter.MatchMethod
 PriceListImporter.MatchMethod.Header = 0 -> PriceListImporter.MatchMethod
+PriceListImporter.MatchMethod.Override = 2 -> PriceListImporter.MatchMethod
 PriceListImporter.PriceListReader
+PriceListImporter.PriceListTooLargeException
+PriceListImporter.PriceListTooLargeException.Limit.get -> long
+PriceListImporter.PriceListTooLargeException.LimitName.get -> string!
+PriceListImporter.PriceListTooLargeException.PriceListTooLargeException() -> void
+PriceListImporter.PriceListTooLargeException.PriceListTooLargeException(string! message) -> void
+PriceListImporter.PriceListTooLargeException.PriceListTooLargeException(string! message, System.Exception! innerException) -> void
 PriceListImporter.PriceRow
 PriceListImporter.PriceRow.<Clone>$() -> PriceListImporter.PriceRow!
+PriceListImporter.PriceRow.Barcode.get -> string?
+PriceListImporter.PriceRow.Barcode.init -> void
+PriceListImporter.PriceRow.Brand.get -> string?
+PriceListImporter.PriceRow.Brand.init -> void
 PriceListImporter.PriceRow.Currency.get -> string?
 PriceListImporter.PriceRow.Currency.init -> void
 PriceListImporter.PriceRow.Deconstruct(out int SourceRow, out string! PartCode, out string! Description, out decimal Price, out string? Currency) -> void
 PriceListImporter.PriceRow.Description.get -> string!
 PriceListImporter.PriceRow.Description.init -> void
 PriceListImporter.PriceRow.Equals(PriceListImporter.PriceRow? other) -> bool
+PriceListImporter.PriceRow.OtherColumns.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+PriceListImporter.PriceRow.OtherColumns.init -> void
+PriceListImporter.PriceRow.PackSize.get -> int?
+PriceListImporter.PriceRow.PackSize.init -> void
 PriceListImporter.PriceRow.PartCode.get -> string!
 PriceListImporter.PriceRow.PartCode.init -> void
 PriceListImporter.PriceRow.Price.get -> decimal
@@ -66,13 +106,18 @@ PriceListImporter.PriceRow.Price.init -> void
 PriceListImporter.PriceRow.PriceRow(int SourceRow, string! PartCode, string! Description, decimal Price, string? Currency) -> void
 PriceListImporter.PriceRow.SourceRow.get -> int
 PriceListImporter.PriceRow.SourceRow.init -> void
+PriceListImporter.PriceRow.VatRate.get -> decimal?
+PriceListImporter.PriceRow.VatRate.init -> void
 PriceListImporter.ProblemKind
 PriceListImporter.ProblemKind.DuplicatePartCode = 4 -> PriceListImporter.ProblemKind
+PriceListImporter.ProblemKind.InvalidBarcode = 6 -> PriceListImporter.ProblemKind
 PriceListImporter.ProblemKind.MissingDescription = 5 -> PriceListImporter.ProblemKind
 PriceListImporter.ProblemKind.MissingPartCode = 0 -> PriceListImporter.ProblemKind
 PriceListImporter.ProblemKind.MissingPrice = 1 -> PriceListImporter.ProblemKind
 PriceListImporter.ProblemKind.NegativePrice = 3 -> PriceListImporter.ProblemKind
+PriceListImporter.ProblemKind.UnreadablePackSize = 7 -> PriceListImporter.ProblemKind
 PriceListImporter.ProblemKind.UnreadablePrice = 2 -> PriceListImporter.ProblemKind
+PriceListImporter.ProblemKind.UnreadableVatRate = 8 -> PriceListImporter.ProblemKind
 PriceListImporter.RowProblem
 PriceListImporter.RowProblem.<Clone>$() -> PriceListImporter.RowProblem!
 PriceListImporter.RowProblem.Deconstruct(out int SourceRow, out PriceListImporter.ProblemKind Kind, out string! Message, out System.Collections.Generic.IReadOnlyList<string!>! Values) -> void
@@ -103,22 +148,12 @@ PriceListImporter.SourceInfo.HeaderRow.init -> void
 PriceListImporter.SourceInfo.Sheet.get -> string?
 PriceListImporter.SourceInfo.Sheet.init -> void
 PriceListImporter.SourceInfo.SourceInfo(string! Format, string? Encoding, char? Delimiter, string? Sheet, int? HeaderRow, char DecimalSeparator) -> void
-override PriceListImporter.ColumnMatch.Equals(object? obj) -> bool
-override PriceListImporter.ColumnMatch.GetHashCode() -> int
-override PriceListImporter.ColumnMatch.ToString() -> string!
-override PriceListImporter.PriceRow.Equals(object? obj) -> bool
-override PriceListImporter.PriceRow.GetHashCode() -> int
-override PriceListImporter.PriceRow.ToString() -> string!
-override PriceListImporter.RowProblem.Equals(object? obj) -> bool
-override PriceListImporter.RowProblem.GetHashCode() -> int
-override PriceListImporter.RowProblem.ToString() -> string!
-override PriceListImporter.SourceInfo.Equals(object? obj) -> bool
-override PriceListImporter.SourceInfo.GetHashCode() -> int
-override PriceListImporter.SourceInfo.ToString() -> string!
 static PriceListImporter.ColumnMatch.operator !=(PriceListImporter.ColumnMatch? left, PriceListImporter.ColumnMatch? right) -> bool
 static PriceListImporter.ColumnMatch.operator ==(PriceListImporter.ColumnMatch? left, PriceListImporter.ColumnMatch? right) -> bool
 static PriceListImporter.PriceListReader.Read(System.IO.Stream! stream, PriceListImporter.ImportOptions? options = null) -> PriceListImporter.ImportResult!
+static PriceListImporter.PriceListReader.ReadAsync(System.IO.Stream! stream, PriceListImporter.ImportOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PriceListImporter.ImportResult!>!
 static PriceListImporter.PriceListReader.ReadFile(string! path, PriceListImporter.ImportOptions? options = null) -> PriceListImporter.ImportResult!
+static PriceListImporter.PriceListReader.ReadFileAsync(string! path, PriceListImporter.ImportOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PriceListImporter.ImportResult!>!
 static PriceListImporter.PriceRow.operator !=(PriceListImporter.PriceRow? left, PriceListImporter.PriceRow? right) -> bool
 static PriceListImporter.PriceRow.operator ==(PriceListImporter.PriceRow? left, PriceListImporter.PriceRow? right) -> bool
 static PriceListImporter.RowProblem.operator !=(PriceListImporter.RowProblem? left, PriceListImporter.RowProblem? right) -> bool

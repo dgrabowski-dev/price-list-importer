@@ -21,6 +21,8 @@ internal static class ColumnDetector
 
     /// <summary>Barcodes are chosen by content only when nearly every value is a valid GTIN.</summary>
     private const double BarcodeContentThreshold = 0.8;
+    private const int MaxSampledCells = 200_000;
+    private const int MinimumSampleRows = 20;
 
     public sealed record Detection(int? HeaderIndex, IReadOnlyList<ColumnMatch> Columns, char DecimalSeparator);
 
@@ -29,7 +31,8 @@ internal static class ColumnDetector
         var fixedColumns = options.Overrides.Where(o => o.Value.Column is not null).ToDictionary(o => o.Key, o => o.Value.Column!.Value);
         var headerOverrides = options.Overrides.Where(o => o.Value.Header is not null).ToDictionary(o => o.Key, o => o.Value.Header!);
 
-        var (headerIndex, headerMatches) = FindHeader(rows, options, fixedColumns, headerOverrides);
+        var synonyms = new Synonyms(options);
+        var (headerIndex, headerMatches) = FindHeader(rows, options, synonyms, fixedColumns, headerOverrides);
         var matches = headerMatches.ToDictionary(m => m.Field);
 
         var dataStart = headerIndex is { } h ? h + 1 : FirstDataRow(rows);
@@ -49,8 +52,11 @@ internal static class ColumnDetector
             matches[field] = new ColumnMatch(field, column, HeaderAt(column), 1.0, MatchMethod.Override, $"Set to column {ColumnMatch.ToLetter(column)} by ImportOptions.UseColumn.");
         }
 
-        var sample = rows.Skip(dataStart).Where(r => r.NonBlankCount >= 2).Take(options.SampleRows).ToList();
+        // Profiling is columns × sample rows of parsing, so a very wide file gets fewer sample rows: 200 rows of 8,000 columns took
+        // seconds and gigabytes. Price lists (up to 1,000 columns at the default 200 rows) are sampled exactly as before.
         var width = rows.Count == 0 ? 0 : rows.Max(r => r.Cells.Count);
+        var sampleRows = Math.Min(options.SampleRows, Math.Max(MinimumSampleRows, MaxSampledCells / Math.Max(width, 1)));
+        var sample = rows.Skip(dataStart).Where(r => r.NonBlankCount >= 2).Take(sampleRows).ToList();
         var profiles = Enumerable.Range(0, width).Select(c => ColumnProfile.Of(c, sample)).ToList();
         var taken = matches.Values.Select(m => m.Column).ToHashSet();
 
@@ -77,7 +83,7 @@ internal static class ColumnDetector
         // Only now the optional fields, from the columns the core fields left: the core columns are exactly what 1.0 chose.
         if (headerIndex is { } headerRow)
         {
-            foreach (var match in MatchOptionalHeaders(rows[headerRow], options, taken, matches.Keys.Concat(options.Overrides.Keys).ToHashSet()))
+            foreach (var match in MatchOptionalHeaders(rows[headerRow], synonyms, taken, matches.Keys.Concat(options.Overrides.Keys).ToHashSet()))
             {
                 matches[match.Field] = match;
                 taken.Add(match.Column);
@@ -113,13 +119,13 @@ internal static class ColumnDetector
     /// The row in the first <see cref="ImportOptions.HeaderSearchRows"/> that names the most core fields (at least two), or, before
     /// that, the row holding a header the caller named.
     /// </summary>
-    private static (int? Index, List<ColumnMatch> Matches) FindHeader(IReadOnlyList<RawRow> rows, ImportOptions options, Dictionary<Field, int> fixedColumns, Dictionary<Field, string> headerOverrides)
+    private static (int? Index, List<ColumnMatch> Matches) FindHeader(IReadOnlyList<RawRow> rows, ImportOptions options, Synonyms synonyms, Dictionary<Field, int> fixedColumns, Dictionary<Field, string> headerOverrides)
     {
         // The row is chosen on the core fields alone (as in 1.0), so an optional header can never change which row is the header.
         (int? Index, int Score) best = (null, 0);
         for (var i = 0; i < Math.Min(rows.Count, options.HeaderSearchRows); i++)
         {
-            var matches = MatchHeaders(rows[i], options, fixedColumns, headerOverrides);
+            var matches = MatchHeaders(rows[i], synonyms, fixedColumns, headerOverrides);
             var overridden = matches.Count(m => m.Method == MatchMethod.Override);
             var core = matches.Count(m => m.Method == MatchMethod.Header);
             var score = (overridden * 100) + core;
@@ -129,11 +135,26 @@ internal static class ColumnDetector
             }
         }
 
-        return best.Index is { } index ? (index, MatchHeaders(rows[index], options, fixedColumns, headerOverrides)) : (null, []);
+        return best.Index is { } index ? (index, MatchHeaders(rows[index], synonyms, fixedColumns, headerOverrides)) : (null, []);
+    }
+
+    /// <summary>
+    /// Each field's synonyms, normalised once per file. Matching a header compares every cell of up to 25 rows with every synonym,
+    /// so normalising the synonyms inside that loop cost millions of string allocations on a wide file.
+    /// </summary>
+    private sealed class Synonyms(ImportOptions options)
+    {
+        private readonly Dictionary<Field, (string Synonym, string Normalised, string Phrase)[]> byField = AllFields.ToDictionary(
+            f => f,
+            f => (options.Synonyms.TryGetValue(f, out var list) ? list : [])
+                .Select(s => (s, HeaderText.Normalise(s), PaddedWords(s)))
+                .ToArray());
+
+        public (string Synonym, string Normalised, string Phrase)[] For(Field field) => byField[field];
     }
 
     /// <summary>Optional fields by header, among the columns still free, best match first.</summary>
-    private static List<ColumnMatch> MatchOptionalHeaders(RawRow row, ImportOptions options, HashSet<int> taken, HashSet<Field> done)
+    private static List<ColumnMatch> MatchOptionalHeaders(RawRow row, Synonyms synonyms, HashSet<int> taken, HashSet<Field> done)
     {
         var scored = new List<(Field Field, int Column, double Score, string Synonym)>();
         for (var column = 0; column < row.Cells.Count; column++)
@@ -145,12 +166,12 @@ internal static class ColumnDetector
             }
 
             var normalised = HeaderText.Normalise(text);
-            var words = string.Join(' ', HeaderText.Words(text));
+            var words = PaddedWords(text);
             foreach (var field in OptionalFields.Where(f => !done.Contains(f)))
             {
-                foreach (var synonym in options.Synonyms.TryGetValue(field, out var list) ? list : [])
+                foreach (var (synonym, target, phrase) in synonyms.For(field))
                 {
-                    var score = normalised == HeaderText.Normalise(synonym) ? 1.0 : ContainsPhrase(words, string.Join(' ', HeaderText.Words(synonym))) ? 0.8 : 0;
+                    var score = normalised == target ? 1.0 : ContainsPhrase(words, phrase) ? 0.8 : 0;
                     if (score > 0)
                     {
                         scored.Add((field, column, score, synonym));
@@ -175,7 +196,7 @@ internal static class ColumnDetector
     }
 
     /// <summary>The core fields by synonym, as in 1.0, plus any field whose header the caller named.</summary>
-    private static List<ColumnMatch> MatchHeaders(RawRow row, ImportOptions options, Dictionary<Field, int> fixedColumns, Dictionary<Field, string> headerOverrides)
+    private static List<ColumnMatch> MatchHeaders(RawRow row, Synonyms synonyms, Dictionary<Field, int> fixedColumns, Dictionary<Field, string> headerOverrides)
     {
         var scored = new List<(Field Field, int Column, double Score, string Synonym)>();
         var reserved = fixedColumns.Values.ToHashSet();
@@ -188,7 +209,7 @@ internal static class ColumnDetector
             }
 
             var normalised = HeaderText.Normalise(text);
-            var words = string.Join(' ', HeaderText.Words(text));
+            var words = PaddedWords(text);
             foreach (var field in AllFields)
             {
                 if (fixedColumns.ContainsKey(field) || (!CoreFields.Contains(field) && !headerOverrides.ContainsKey(field)))
@@ -198,7 +219,7 @@ internal static class ColumnDetector
 
                 if (headerOverrides.TryGetValue(field, out var wanted))
                 {
-                    if (normalised == HeaderText.Normalise(wanted))
+                    if (normalised == HeaderText.Normalise(wanted)) // at most one override per field
                     {
                         scored.Add((field, column, 2.0, wanted)); // the caller said so: beats any synonym
                     }
@@ -206,11 +227,10 @@ internal static class ColumnDetector
                     continue;
                 }
 
-                foreach (var synonym in options.Synonyms.TryGetValue(field, out var list) ? list : [])
+                foreach (var (synonym, target, phrase) in synonyms.For(field))
                 {
-                    var target = HeaderText.Normalise(synonym);
                     var score = normalised == target ? 1.0
-                        : ContainsPhrase(words, string.Join(' ', HeaderText.Words(synonym))) ? 0.8
+                        : ContainsPhrase(words, phrase) ? 0.8
                         : 0;
                     if (score > 0)
                     {
@@ -257,8 +277,12 @@ internal static class ColumnDetector
         }
     }
 
-    private static bool ContainsPhrase(string words, string phrase) =>
-        phrase.Length > 0 && $" {words} ".Contains($" {phrase} ", StringComparison.Ordinal);
+    /// <summary>" trade price gbp ": the words of a header between spaces, so a phrase matches whole words only.</summary>
+    private static string PaddedWords(string text) => " " + string.Join(' ', HeaderText.Words(text)) + " ";
+
+    /// <summary>Both sides come from <see cref="PaddedWords"/>, made once per cell and once per synonym, not once per comparison.</summary>
+    private static bool ContainsPhrase(string paddedWords, string paddedPhrase) =>
+        paddedPhrase.Length > 2 && paddedWords.Contains(paddedPhrase, StringComparison.Ordinal);
 
     /// <summary>All text (no numbers, no prices) directly above a row that has a price: a header row by its shape.</summary>
     private static bool LooksLikeHeader(RawRow candidate, RawRow next) =>
