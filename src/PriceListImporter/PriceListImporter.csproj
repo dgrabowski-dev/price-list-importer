@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Both current LTS releases. Clear the repo-wide single target first. -->
+    <TargetFramework></TargetFramework>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>PriceListImporter</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <PackageId>PriceListImporter</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>Dawid</Authors>
+    <Description>Reads messy supplier price lists (CSV and XLSX): finds the header row, works out which columns hold the part code, description and price, parses prices in any common format, and reports every row it could not read.</Description>
+    <PackageTags>csv;xlsx;excel;import;price-list;spreadsheet</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/dgrabowski-dev/price-list-importer</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/dgrabowski-dev/price-list-importer</RepositoryUrl>
+    <PackageReleaseNotes>See https://github.com/dgrabowski-dev/price-list-importer/blob/main/CHANGELOG.md</PackageReleaseNotes>
+
+    <!-- Symbols and Source Link (built into the .NET SDK) so consumers can step into the code. -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+
+    <!-- Fails the pack if the package breaks compatibility between its own target frameworks.
+         After 1.0.0 ships, set PackageValidationBaselineVersion to compare against the released package too. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DocumentFormat.OpenXml" />
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <InternalsVisibleTo Include="PriceListImporter.Tests" />
+  </ItemGroup>
+</Project>
