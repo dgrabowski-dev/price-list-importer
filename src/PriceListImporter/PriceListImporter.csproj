@@ -14,6 +14,7 @@
     <PackageTags>csv;xlsx;excel;import;price-list;spreadsheet;gtin;ean;barcode;supplier</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
     <PackageProjectUrl>https://github.com/dgrabowski-dev/price-list-importer</PackageProjectUrl>
     <RepositoryUrl>https://github.com/dgrabowski-dev/price-list-importer</RepositoryUrl>
     <PackageReleaseNotes>See https://github.com/dgrabowski-dev/price-list-importer/blob/main/CHANGELOG.md</PackageReleaseNotes>
@@ -41,6 +42,7 @@
     <AdditionalFiles Include="PublicAPI.Shipped.txt" />
     <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\icon.png" Pack="true" PackagePath="\" />
     <InternalsVisibleTo Include="PriceListImporter.Tests" />
   </ItemGroup>
 </Project>

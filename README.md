@@ -1,3 +1,5 @@
+![PriceListImporter icon](https://raw.githubusercontent.com/dgrabowski-dev/price-list-importer/main/icon.png)
+
 # PriceListImporter
 
 [![CI](https://github.com/dgrabowski-dev/price-list-importer/actions/workflows/ci.yml/badge.svg)](https://github.com/dgrabowski-dev/price-list-importer/actions/workflows/ci.yml)
