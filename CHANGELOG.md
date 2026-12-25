@@ -4,6 +4,18 @@ All notable changes to this package. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-25
+
+Documentation only; the code is unchanged from 1.1.1.
+
+### Changed
+
+- The XML documentation (IntelliSense) of `ReadAsync` and `ReadFileAsync` now says in its summary that only the I/O is
+  asynchronous and parsing runs synchronously on the calling thread, with timings.
+- README: an example near the top of pinning columns and of mixed currencies with `DefaultCurrency`; the pipe delimiter is
+  written out, because `\|` showed its backslash on nuget.org; the `DefaultCurrency` comment says where the sample's GBP
+  comes from.
+
 ## [1.1.1] - 2026-12-25
 
 Hardening against hostile uploads, found by testing 1.1.0 with crafted files. No API changes; files that imported with 1.1.0

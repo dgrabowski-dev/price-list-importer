@@ -36,11 +36,17 @@ public static class PriceListReader
         return Parse(Buffer(stream, options), options, CancellationToken.None);
     }
 
-    /// <summary>Reads a file without blocking a thread on the disk.</summary>
+    /// <summary>
+    /// Reads a file asynchronously, then parses it <b>synchronously on the calling thread</b>: only the disk I/O is asynchronous.
+    /// </summary>
+    /// <remarks>
+    /// Parsing is CPU work: about 0.25 s for 100,000 CSV rows and about 1 s for 100,000 XLSX rows. It runs on the thread that awaits
+    /// this call, after the file has been read. Wrap the call in <c>Task.Run</c> if that thread must stay free, such as a UI thread.
+    /// </remarks>
     /// <param name="path">Path to a .csv, .txt, .tsv or .xlsx file.</param>
     /// <param name="options">Settings, or null for the defaults.</param>
     /// <param name="cancellationToken">Stops the read, between chunks of the file and between rows.</param>
-    /// <returns>The result. See <see cref="ReadAsync(Stream, ImportOptions?, CancellationToken)"/> for where the work runs.</returns>
+    /// <returns>The result, once the file has been read and parsed.</returns>
     /// <exception cref="PriceListTooLargeException">The file is larger than <see cref="ImportOptions.MaxBytes"/> or has more than <see cref="ImportOptions.MaxRows"/> rows.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static async Task<ImportResult> ReadFileAsync(string path, ImportOptions? options = null, CancellationToken cancellationToken = default)
@@ -52,13 +58,15 @@ public static class PriceListReader
     }
 
     /// <summary>
-    /// Reads a price list from a stream without blocking a thread while the stream is read: suited to an upload in a web request
-    /// (<c>IFormFile.OpenReadStream()</c>) or a blob download.
+    /// Reads a stream asynchronously, then parses it <b>synchronously on the calling thread</b>: only the I/O is asynchronous.
+    /// Suited to an upload in a web request (<c>IFormFile.OpenReadStream()</c>) or a blob download.
     /// </summary>
     /// <remarks>
-    /// The stream is read asynchronously; parsing is CPU work and runs on the calling thread once the content has arrived (about
-    /// 0.2 s for 100,000 CSV rows). Call it inside <c>Task.Run</c> if that thread must stay free.
+    /// No thread is blocked while the content arrives. Parsing is CPU work: about 0.25 s for 100,000 CSV rows and about 1 s for
+    /// 100,000 XLSX rows. It runs on the thread that awaits this call, once the whole stream has been read. In ASP.NET Core that is
+    /// fine for typical price lists; wrap the call in <c>Task.Run</c> if that thread must stay free, such as a UI thread.
     /// </remarks>
+    /// <returns>The result, once the stream has been read and parsed.</returns>
     /// <param name="stream">The file's content. It does not need to be seekable.</param>
     /// <param name="options">Settings, or null for the defaults.</param>
     /// <param name="cancellationToken">Stops the read, between chunks of the stream and between rows.</param>

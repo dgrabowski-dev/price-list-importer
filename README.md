@@ -33,6 +33,26 @@ foreach (var problem in result.Problems)
 }
 ```
 
+### When it guesses wrong, or prices mix currencies
+
+Detection is a starting point, not a cage. Pin a field for one supplier, and give a currency to the prices that name none:
+
+```csharp
+var options = new ImportOptions { DefaultCurrency = "EUR" }   // "4.00" → EUR; "£3.00" stays GBP, "$7.25" USD
+    .UseColumn(Field.Price, "F")                              // their price is always column F
+    .UseHeader(Field.PartCode, "Our Ref");                    // and their codes are under "Our Ref"
+
+var result = PriceListReader.ReadFile("supplier-prices.csv", options);
+
+foreach (var currency in result.Rows.GroupBy(r => r.Currency))
+{
+    Console.WriteLine($"{currency.Key}: {currency.Count()} prices");   // EUR: 412 prices, GBP: 3 prices
+}
+```
+
+Every row keeps the currency written in its cell, or in the column header (`Price (£)`); `DefaultCurrency` only fills the
+gaps. `result.Columns` says which column was chosen for each field and why, so you can see what to pin.
+
 ### Reading an upload
 
 In a web API, read the upload asynchronously, and turn an oversized file into a 413:
@@ -69,7 +89,7 @@ they expand to, because a few kilobytes of zip can hold gigabytes of XML.
 | A barcode column (`EAN`, `GTIN`, `UPC`, or no header at all) | Read into `Barcode` after the GS1 check digit is validated; a UPC that Excel stored as a number gets its leading zero back. When the part codes are themselves EANs, they fill `Barcode` too |
 | An unreadable pack size, VAT rate or barcode | A warning in `Warnings`; the row is still imported, with that value null |
 | Any other columns (colour, weight, …) | Ignored, or kept in `PriceRow.OtherColumns` with `IncludeOtherColumns = true` |
-| `;` or tab or `\|` delimiters, quoted fields with commas and line breaks | Delimiter detected from the most consistent split |
+| Semicolon, tab or pipe delimiters, quoted fields with commas and line breaks | Delimiter detected from the most consistent split |
 | Excel's default CSV encoding (Windows-1252), UTF-8, UTF-16 | Byte-order mark, then strict UTF-8, then Windows-1252, so `£` and `€` survive |
 | Decimal commas, thousands separators, currency symbols | Per value, and per column for ambiguous values like `1,234` |
 | Currency in the header (`Price (£)`) | Applied to the column's rows that do not name their own |
@@ -109,7 +129,7 @@ Problems:
 var options = new ImportOptions
 {
     SheetName = "Clearance",        // XLSX: default is the first visible sheet
-    DefaultCurrency = "GBP",        // when neither the cell nor the header names one
+    DefaultCurrency = "GBP",        // only when neither the cell nor the header names one (the sample above gets GBP from "Trade Price (£)")
     RequireDescription = false,     // code + price is enough
     Delimiter = ';',                // CSV: default is detected
     MaxBytes = 20_000_000,          // default 100 MB; XLSX may expand to 10× this
@@ -173,7 +193,7 @@ I treat the public API as a promise, so:
 ## Known limitations
 
 - **The whole file is read into memory**, and all rows are kept, up to `MaxBytes` and `MaxRows`. Fine for price lists (thousands to hundreds of thousands of rows); a streaming `IAsyncEnumerable` API would suit bigger files.
-- **`ReadAsync` reads asynchronously, but parses on the calling thread.** Parsing is CPU work (about 0.25 s for 100,000 CSV rows); wrap the call in `Task.Run` if that thread must stay free.
+- **`ReadAsync` and `ReadFileAsync` read asynchronously, but parse synchronously on the calling thread**, as their IntelliSense summaries also say. Parsing is CPU work (about 0.25 s for 100,000 CSV rows, 1 s for XLSX); wrap the call in `Task.Run` if that thread must stay free.
 - **Pack size, VAT rate and brand need a header** to be found. Only the barcode is recognised by its values, because its check digit makes that reliable.
 - **VAT letter codes** (`S`, `R`) give no rate, because the rate itself isn't in the file; `Z` and `Exempt` give 0.
 - **Dates in XLSX** are returned as their serial number if a date ends up in a text field. The fields read here should not hold dates.
