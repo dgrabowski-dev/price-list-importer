@@ -28,9 +28,9 @@
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
 
     <!-- Fails the pack if the package breaks compatibility between its own target frameworks, or with the
-         released baseline below: a 1.x release must stay binary compatible with 1.0.0. -->
+         released baseline below: a 1.x release must stay binary compatible with every earlier 1.x. -->
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>1.1.2</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>1.2.1</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup>
