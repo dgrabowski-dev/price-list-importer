@@ -80,6 +80,104 @@ public static class PriceListReader
         return Parse(await BufferAsync(stream, options, cancellationToken).ConfigureAwait(false), options, cancellationToken);
     }
 
+    /// <summary>
+    /// Opens a price list for streaming: reads just enough of it to choose the columns, then <see cref="StreamedPriceList.ReadRowsAsync"/>
+    /// reads the rest one row at a time. Memory stays flat however large the file is, apart from the part codes seen so far.
+    /// </summary>
+    /// <remarks>
+    /// Use this for files too large to hold in memory; for typical price lists <see cref="ReadAsync"/> is simpler and gives the
+    /// same rows. The stream is read asynchronously; the rows are parsed synchronously on the thread that reads them.
+    /// <see cref="ImportOptions.MaxBytes"/> and <see cref="ImportOptions.MaxRows"/> still apply, so raise them for large files.
+    /// Dispose the result to release a temporary copy of a non-seekable XLSX stream; <paramref name="stream"/> itself stays open.
+    /// </remarks>
+    /// <param name="stream">The file's content. It does not need to be seekable.</param>
+    /// <param name="options">Settings, or null for the defaults.</param>
+    /// <param name="cancellationToken">Stops the read of the first rows.</param>
+    /// <returns>The price list, with its columns chosen and its rows not yet read.</returns>
+    /// <exception cref="NotSupportedException">The stream is a legacy binary .xls workbook.</exception>
+    /// <exception cref="PriceListTooLargeException">The first rows already pass <see cref="ImportOptions.MaxBytes"/> or <see cref="ImportOptions.MaxRows"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static Task<StreamedPriceList> OpenAsync(Stream stream, ImportOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        return OpenCoreAsync(stream, ownsStream: false, Prepare(options), cancellationToken);
+    }
+
+    /// <summary>Opens a file for streaming. See <see cref="OpenAsync"/>.</summary>
+    /// <param name="path">Path to a .csv, .txt, .tsv or .xlsx file.</param>
+    /// <param name="options">Settings, or null for the defaults.</param>
+    /// <param name="cancellationToken">Stops the read of the first rows.</param>
+    /// <returns>The price list, with its columns chosen and its rows not yet read. Dispose it to close the file.</returns>
+    /// <exception cref="NotSupportedException">The file is a legacy binary .xls workbook.</exception>
+    /// <exception cref="PriceListTooLargeException">The file is larger than <see cref="ImportOptions.MaxBytes"/>, or its first rows pass <see cref="ImportOptions.MaxRows"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static async Task<StreamedPriceList> OpenFileAsync(string path, ImportOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        options = Prepare(options);
+        var file = OpenFile(path, options, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        try
+        {
+            return await OpenCoreAsync(file, ownsStream: true, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await file.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static async Task<StreamedPriceList> OpenCoreAsync(Stream stream, bool ownsStream, ImportOptions options, CancellationToken cancellationToken)
+    {
+        // A seekable stream that starts at 0 can be read as a zip directly; anything else is copied first.
+        long? start = stream.CanSeek ? stream.Position : null;
+        if (stream.CanSeek && stream.Length - stream.Position > options.MaxBytes)
+        {
+            throw TooManyBytes(options.MaxBytes);
+        }
+
+        var input = new LimitedReader(stream, options.MaxBytes);
+        var prefix = new byte[64 * 1024];
+        var length = await input.FillAsync(prefix, cancellationToken).ConfigureAwait(false);
+        var ended = length < prefix.Length;
+        Array.Resize(ref prefix, length);
+
+        if (prefix.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0]))
+        {
+            throw new NotSupportedException("This is a legacy .xls workbook. Save it as .xlsx or CSV and try again.");
+        }
+
+        RowSource source = prefix.AsSpan().StartsWith("PK\x03\x04"u8)
+            ? await XlsxStreamSource.OpenAsync(input, ownsStream, prefix, start == 0 ? start : null, options, cancellationToken).ConfigureAwait(false)
+            : await CsvStreamSource.OpenAsync(input, ownsStream, prefix, ended, options, cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            // The rows Read would choose the columns from: the header search, then a full sample after it.
+            var firstRows = new List<RawRow>();
+            var dataRows = 0;
+            var wanted = options.HeaderSearchRows + options.SampleRows + 2;
+            while (firstRows.Count < options.HeaderSearchRows || dataRows < wanted)
+            {
+                if (await source.NextAsync(cancellationToken).ConfigureAwait(false) is not { } row)
+                {
+                    break;
+                }
+
+                firstRows.Add(row);
+                dataRows += row.NonBlankCount >= 2 ? 1 : 0;
+            }
+
+            var importer = RowImporter.Create(firstRows, options, source.Format, source.Encoding, source.Delimiter, source.Sheet);
+            return new StreamedPriceList(source, importer, firstRows);
+        }
+        catch
+        {
+            await source.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
     private static ImportOptions Prepare(ImportOptions? options)
     {
         options ??= new ImportOptions();
@@ -168,8 +266,7 @@ public static class PriceListReader
         buffer.Write(chunk, 0, count);
     }
 
-    private static PriceListTooLargeException TooManyBytes(long maxBytes) =>
-        new(nameof(ImportOptions.MaxBytes), maxBytes, string.Create(CultureInfo.InvariantCulture, $"The file is larger than {maxBytes:N0} bytes (ImportOptions.MaxBytes)."));
+    private static PriceListTooLargeException TooManyBytes(long maxBytes) => LimitedReader.TooManyBytes(maxBytes);
 
     private static ImportResult Parse(MemoryStream buffer, ImportOptions options, CancellationToken cancellationToken)
     {

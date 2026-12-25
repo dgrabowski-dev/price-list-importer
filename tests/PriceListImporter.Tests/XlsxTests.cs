@@ -64,7 +64,7 @@ public sealed class XlsxTests
     [InlineData("XFD1048576", 16383)]
     public void Column_letters_map_to_indexes(string reference, int index)
     {
-        Assert.Equal(index, XlsxSource.ColumnIndex(reference));
+        Assert.Equal(index, XlsxRowReader.ColumnIndex(reference));
         Assert.Equal(reference.TrimEnd("0123456789".ToCharArray()), ColumnMatch.ToLetter(index));
     }
 

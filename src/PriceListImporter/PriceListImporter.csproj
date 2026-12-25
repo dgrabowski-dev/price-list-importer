@@ -8,9 +8,9 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
     <PackageId>PriceListImporter</PackageId>
-    <Version>1.1.2</Version>
+    <Version>1.2.0</Version>
     <Authors>Dawid</Authors>
-    <Description>Reads messy supplier price lists (CSV and XLSX): finds the header row, works out which columns hold the part code, description, price, pack size, barcode, VAT rate and brand, parses prices in any common format, and reports every row it could not read. Async, with size limits and zip-bomb protection for uploads.</Description>
+    <Description>Reads messy supplier price lists (CSV and XLSX): finds the header row, works out which columns hold the part code, description, price, pack size, barcode, VAT rate and brand, parses prices in any common format, and reports every row it could not read. Async or streamed row by row, with size limits and zip-bomb protection for uploads.</Description>
     <PackageTags>csv;xlsx;excel;import;price-list;spreadsheet;gtin;ean;barcode;supplier</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -29,7 +29,7 @@
     <!-- Fails the pack if the package breaks compatibility between its own target frameworks, or with the
          released baseline below: a 1.x release must stay binary compatible with 1.0.0. -->
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>1.1.0</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>1.1.2</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup>

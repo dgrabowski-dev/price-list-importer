@@ -4,6 +4,25 @@ All notable changes to this package. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+Binary compatible with 1.1.x. `Read`, `ReadAsync` and the others give the same results as in 1.1.2.
+
+### Added
+
+- Streaming for large files: `PriceListReader.OpenAsync(stream)` and `OpenFileAsync(path)` choose the columns from the first
+  rows and return a `StreamedPriceList`, whose `ReadRowsAsync()` is an `IAsyncEnumerable<PriceListEntry>`: one entry per data
+  row, holding the imported `Row` (and its `Warnings`) or the `Problem` that rejected it. The results are the same as `Read`'s,
+  checked by tests on every kind of file. At 1,000,000 rows the peak heap is 116 MB rather than 742 MB (CSV), and 107 MB rather
+  than 583 MB (XLSX). Duplicate detection still keeps each part code, about 100 bytes a row.
+- A non-seekable XLSX stream is copied to a temporary file, deleted when the `StreamedPriceList` is disposed.
+- The benchmark measures streaming and the peak heap.
+
+### Changed
+
+- The CSV parser reads text in chunks of any size; it gives exactly the rows the 1.1 parser gave (checked against it on a
+  million random inputs).
+- `Read` and the streaming API share one row importer, so they cannot drift apart.
 ## [1.1.2] - 2026-12-25
 
 Documentation only; the code is unchanged from 1.1.1.

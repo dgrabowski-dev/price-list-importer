@@ -11,6 +11,7 @@ Supplier price lists are never in the format you'd like. I wrote this library fr
 - **Also reads pack size, barcode, VAT rate and brand** when the file has them, with GTIN check digits validated.
 - **Reports every row it could not read**, with the row number the supplier sees and a sentence you can send back to them.
 - **Is safe to point at uploads**: async reading with cancellation, size and row limits, and protection against XLSX zip bombs.
+- **Streams large files** row by row, so a million-row list doesn't need gigabytes of memory.
 - **Lets you correct it** when it guesses a column wrong: pin a field to a column letter or a header.
 
 ```csharp
@@ -75,6 +76,37 @@ app.MapPost("/price-lists", async (IFormFile file, CancellationToken cancellatio
 
 Reading stops as soon as a limit is passed, so an oversized upload is never read in full. XLSX files are also checked for what
 they expand to, because a few kilobytes of zip can hold gigabytes of XML.
+
+### Streaming a large file
+
+`Read` keeps the whole file and every row in memory, which is simplest for typical price lists. For large ones, open the file
+and read its rows one at a time:
+
+```csharp
+await using var list = await PriceListReader.OpenFileAsync("full-catalogue.csv", new ImportOptions { MaxRows = 5_000_000 });
+
+if (!list.Succeeded)
+{
+    return; // list.MissingFields says which; list.Columns says what was found
+}
+
+await foreach (var entry in list.ReadRowsAsync(cancellationToken))
+{
+    if (entry.IsImported)
+    {
+        await SaveAsync(entry.Row);               // plus entry.Warnings: values left out of this row
+    }
+    else
+    {
+        logger.LogWarning(entry.Problem.Message); // Row 10 (NW-201): "POA" is not a price.
+    }
+}
+```
+
+The columns are chosen when the file is opened, from the same first rows `Read` uses, so you can check them before reading on.
+The prices, problems and warnings are the same as `Read` gives; the tests check that on every kind of file. `OpenAsync` takes a
+stream, such as an upload. A non-seekable XLSX stream is copied to a temporary file first, because a zip needs random access, and
+the copy is deleted when the list is disposed.
 
 ## What it handles
 
@@ -148,14 +180,16 @@ missing rather than letting detection guess.
 
 ## Performance
 
-`dotnet run -c Release --project tools/PriceListImporter.Benchmark -- 100000` generates a 100,000-row list in each format (part code, description, pack, price) and reads it 7 times after 2 warm-ups, reporting the median. I measured version 1.1.0 on a Ryzen 7 2700X, .NET 10:
+`dotnet run -c Release --project tools/PriceListImporter.Benchmark -- 100000` generates a 100,000-row list in each format (part code, description, pack, price) and reads it 7 times after 2 warm-ups with `Read` and streamed, reporting the median. Peak heap is the largest managed heap seen during a read, above where it started. I measured version 1.2.0 on a Ryzen 7 2700X, .NET 10:
 
-| Format | File size | Median | Rows per second | Allocated per read |
-|---|---:|---:|---:|---:|
-| CSV | 6.0 MB | 267 ms | 374,163 | 121 MB |
-| XLSX | 2.2 MB | 1,101 ms | 90,809 | 468 MB |
+| Format | File size | API | Median | Rows per second | Allocated per read | Peak heap |
+|---|---:|---|---:|---:|---:|---:|
+| CSV | 6.0 MB | `Read` | 210 ms | 477,043 | 124 MB | 76 MB |
+| CSV | 6.0 MB | Streamed | 120 ms | 832,860 | 103 MB | 17 MB |
+| XLSX | 2.2 MB | `Read` | 1,109 ms | 90,155 | 480 MB | 62 MB |
+| XLSX | 2.2 MB | Streamed | 1,002 ms | 99,803 | 468 MB | 14 MB |
 
-XLSX is slower because Open XML parsing dominates. Worksheet rows are streamed, but every row is kept, because column detection needs a sample and duplicate checks need the whole file. Allocations are about 20× the CSV file size, so a 100 MB file needs a streaming API ([limitations](#known-limitations)).
+With 1,000,000 rows, `Read` peaked at 742 MB (CSV) and 583 MB (XLSX); streamed, 116 MB and 107 MB, at the same rows per second. What streaming still holds is the part codes seen so far, about 100 bytes each, because duplicate detection needs them. Streaming is also faster, because it never builds the whole file as one string. XLSX is slower than CSV in both because Open XML parsing dominates.
 
 Run back to back against 1.0.0 on the same files, 1.1.0 was about 5–15% slower on CSV and 0–10% on XLSX (the runs are noisy). It does more work: the benchmark file has a `Pack` column, which 1.1.0 now parses on every row and 1.0.0 ignored, and each `PriceRow` carries the new optional fields (about 5 MB more for 100,000 rows).
 
@@ -192,10 +226,11 @@ I treat the public API as a promise, so:
 
 ## Known limitations
 
-- **The whole file is read into memory**, and all rows are kept, up to `MaxBytes` and `MaxRows`. Fine for price lists (thousands to hundreds of thousands of rows); a streaming `IAsyncEnumerable` API would suit bigger files.
-- **`ReadAsync` and `ReadFileAsync` read asynchronously, but parse synchronously on the calling thread**, as their IntelliSense summaries also say. Parsing is CPU work (about 0.25 s for 100,000 CSV rows, 1 s for XLSX); wrap the call in `Task.Run` if that thread must stay free.
+- **`Read` keeps the whole file in memory**, and all its rows, up to `MaxBytes` and `MaxRows`. For bigger files, [stream them](#streaming-a-large-file); that still keeps each part code, about 100 bytes a row, to find duplicates.
+- **`ReadAsync` and `ReadFileAsync` read asynchronously, but parse synchronously on the calling thread**, as their IntelliSense summaries also say; streamed rows are parsed on the thread that reads them. Parsing is CPU work (about 0.25 s for 100,000 CSV rows, 1 s for XLSX); wrap the call in `Task.Run` if that thread must stay free.
 - **Pack size, VAT rate and brand need a header** to be found. Only the barcode is recognised by its values, because its check digit makes that reliable.
 - **VAT letter codes** (`S`, `R`) give no rate, because the rate itself isn't in the file; `Z` and `Exempt` give 0.
+- **A streamed CSV's encoding is chosen from its first 64 KB.** If those are valid UTF-8, a later byte that isn't is read as Windows-1252, so the text is right, but `Source.Encoding` says utf-8 where `Read` would say windows-1252.
 - **Dates in XLSX** are returned as their serial number if a date ends up in a text field. The fields read here should not hold dates.
 - **No `.xls` (BIFF) or `.ods`**: the user is told to re-save.
 - **Content detection needs at least two data rows** to be confident. A one-row headerless file will often report missing fields.

@@ -1,1 +1,18 @@
 #nullable enable
+PriceListImporter.PriceListEntry
+PriceListImporter.PriceListEntry.IsImported.get -> bool
+PriceListImporter.PriceListEntry.Problem.get -> PriceListImporter.RowProblem?
+PriceListImporter.PriceListEntry.Row.get -> PriceListImporter.PriceRow?
+PriceListImporter.PriceListEntry.SourceRow.get -> int
+PriceListImporter.PriceListEntry.Warnings.get -> System.Collections.Generic.IReadOnlyList<PriceListImporter.RowProblem!>!
+PriceListImporter.StreamedPriceList
+PriceListImporter.StreamedPriceList.ColumnFor(PriceListImporter.Field field) -> PriceListImporter.ColumnMatch?
+PriceListImporter.StreamedPriceList.Columns.get -> System.Collections.Generic.IReadOnlyList<PriceListImporter.ColumnMatch!>!
+PriceListImporter.StreamedPriceList.DisposeAsync() -> System.Threading.Tasks.ValueTask
+PriceListImporter.StreamedPriceList.MissingFields.get -> System.Collections.Generic.IReadOnlyList<PriceListImporter.Field>!
+PriceListImporter.StreamedPriceList.ReadRowsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PriceListImporter.PriceListEntry!>!
+PriceListImporter.StreamedPriceList.SkippedRows.get -> int
+PriceListImporter.StreamedPriceList.Source.get -> PriceListImporter.SourceInfo!
+PriceListImporter.StreamedPriceList.Succeeded.get -> bool
+static PriceListImporter.PriceListReader.OpenAsync(System.IO.Stream! stream, PriceListImporter.ImportOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PriceListImporter.StreamedPriceList!>!
+static PriceListImporter.PriceListReader.OpenFileAsync(string! path, PriceListImporter.ImportOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PriceListImporter.StreamedPriceList!>!

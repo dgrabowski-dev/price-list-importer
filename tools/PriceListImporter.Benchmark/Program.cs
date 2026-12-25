@@ -6,43 +6,83 @@ using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
 using PriceListImporter;
 
-// Times PriceListReader on generated price lists: dotnet run -c Release --project tools/PriceListImporter.Benchmark -- [rows]
+// Times PriceListReader on generated price lists, read whole (Read) and streamed (OpenAsync + ReadRowsAsync):
+// dotnet run -c Release --project tools/PriceListImporter.Benchmark -- [rows]
 var rowCount = args.Length > 0 ? int.Parse(args[0], CultureInfo.InvariantCulture) : 100_000;
 var csv = Csv(rowCount);
 var xlsx = Xlsx(rowCount);
 
 Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{rowCount:N0} rows; CSV {csv.Length / 1024.0 / 1024:0.0} MB, XLSX {xlsx.Length / 1024.0 / 1024:0.0} MB; median of 7 runs after 2 warm-ups"));
 Console.WriteLine();
-Console.WriteLine("| Format | Median | Rows per second | Allocated per run |");
-Console.WriteLine("|---|---:|---:|---:|");
-Report("CSV", csv);
-Report("XLSX", xlsx);
+Console.WriteLine("| Format | API | Median | Rows per second | Allocated per run | Peak heap |");
+Console.WriteLine("|---|---|---:|---:|---:|---:|");
+
+// Large enough for any run: the defaults (1,000,000 rows, 100 MB) are for uploads.
+var limits = new ImportOptions { MaxRows = rowCount + 10, MaxBytes = 10L * 1024 * 1024 * 1024 };
+await Report("CSV", "Read", csv, ReadWhole);
+await Report("CSV", "Streamed", csv, ReadStreamed);
+await Report("XLSX", "Read", xlsx, ReadWhole);
+await Report("XLSX", "Streamed", xlsx, ReadStreamed);
 return;
 
-void Report(string name, byte[] file)
+Task<int> ReadWhole(byte[] file) => Task.FromResult(PriceListReader.Read(new MemoryStream(file), limits).Rows.Count);
+
+async Task<int> ReadStreamed(byte[] file)
+{
+    var count = 0;
+    await using var list = await PriceListReader.OpenAsync(new MemoryStream(file), limits);
+    await foreach (var entry in list.ReadRowsAsync())
+    {
+        count += entry.IsImported ? 1 : 0;
+    }
+
+    return count;
+}
+
+async Task Report(string format, string api, byte[] file, Func<byte[], Task<int>> read)
 {
     var times = new List<double>();
     long allocated = 0;
+    long peak = 0;
     for (var run = 0; run < 9; run++)
     {
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var started = Stopwatch.GetTimestamp();
-        var result = PriceListReader.Read(new MemoryStream(file));
-        var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        if (result.Rows.Count != rowCount)
+        // Peak heap: the largest managed heap seen while reading, above what it was before (the generated files themselves).
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        var baseline = GC.GetTotalMemory(forceFullCollection: true);
+        var highest = baseline;
+        using var stop = new CancellationTokenSource();
+        var sampler = Task.Run(async () =>
         {
-            throw new InvalidOperationException($"{name}: expected {rowCount} rows, got {result.Rows.Count}.");
+            while (!stop.IsCancellationRequested)
+            {
+                highest = Math.Max(highest, GC.GetTotalMemory(forceFullCollection: false));
+                await Task.Delay(1);
+            }
+        });
+
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+        var started = Stopwatch.GetTimestamp();
+        var rows = await read(file);
+        var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var allocatedThisRun = GC.GetTotalAllocatedBytes(precise: true) - before;
+        await stop.CancelAsync();
+        await sampler;
+        if (rows != rowCount)
+        {
+            throw new InvalidOperationException($"{format} {api}: expected {rowCount} rows, got {rows}.");
         }
 
         if (run >= 2)
         {
             times.Add(elapsed);
-            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            allocated = allocatedThisRun;
+            peak = Math.Max(peak, highest - baseline);
         }
     }
 
     var median = times.Order().ElementAt(times.Count / 2);
-    Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"| {name} | {median:N0} ms | {rowCount / (median / 1000):N0} | {allocated / 1024.0 / 1024:N0} MB |"));
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"| {format} | {api} | {median:N0} ms | {rowCount / (median / 1000):N0} | {allocated / 1024.0 / 1024:N0} MB | {peak / 1024.0 / 1024:N0} MB |"));
 }
 
 static (string Code, string Description, decimal Price) Item(int i) =>

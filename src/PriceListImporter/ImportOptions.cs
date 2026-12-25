@@ -63,12 +63,12 @@ public sealed class ImportOptions
     {
         ArgumentNullException.ThrowIfNull(columnLetter);
         var letters = columnLetter.Trim();
-        if (letters.Length is 0 or > 3 || !letters.All(char.IsAsciiLetter) || Reading.XlsxSource.ColumnIndex(letters) > MaxColumnIndex)
+        if (letters.Length is 0 or > 3 || !letters.All(char.IsAsciiLetter) || Reading.XlsxRowReader.ColumnIndex(letters) > MaxColumnIndex)
         {
             throw new ArgumentException($"'{columnLetter}' is not a column letter from A to XFD.", nameof(columnLetter));
         }
 
-        overrides[field] = new ColumnOverride(Reading.XlsxSource.ColumnIndex(letters), null);
+        overrides[field] = new ColumnOverride(Reading.XlsxRowReader.ColumnIndex(letters), null);
         return this;
     }
 

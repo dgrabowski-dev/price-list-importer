@@ -1,10 +1,12 @@
-using System.Text;
-
 namespace PriceListImporter.Reading;
 
-/// <summary>RFC 4180 CSV: quoted fields may contain delimiters, doubled quotes and line breaks. The delimiter is detected.</summary>
+/// <summary>A whole CSV text, already decoded: the delimiter is detected, then the rows are split by <see cref="CsvRowParser"/>.</summary>
 internal static class CsvSource
 {
+    /// <summary>How many rows <see cref="DetectDelimiter"/> looks at.</summary>
+    internal const int DetectionRows = 30;
+
+    private const int ChunkLength = 16 * 1024;
     private static readonly char[] Candidates = [',', ';', '\t', '|'];
 
     public static (IReadOnlyList<RawRow> Rows, char Delimiter) Parse(string text, char? delimiter = null, int maxRows = int.MaxValue, CancellationToken cancellationToken = default)
@@ -15,7 +17,7 @@ internal static class CsvSource
         {
             if (rows.Count == maxRows)
             {
-                throw new PriceListTooLargeException(nameof(ImportOptions.MaxRows), maxRows, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"The file has more than {maxRows:N0} rows (ImportOptions.MaxRows)."));
+                throw TooManyRows(maxRows);
             }
 
             if (rows.Count % 256 == 0)
@@ -28,6 +30,9 @@ internal static class CsvSource
 
         return (rows, chosen);
     }
+
+    internal static PriceListTooLargeException TooManyRows(int maxRows) =>
+        new(nameof(ImportOptions.MaxRows), maxRows, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"The file has more than {maxRows:N0} rows (ImportOptions.MaxRows)."));
 
     /// <summary>
     /// The delimiter that splits the first lines into the most columns most consistently.
@@ -42,7 +47,7 @@ internal static class CsvSource
             List<int> widths;
             try
             {
-                widths = Split(text, candidate).Take(30).Select(r => r.Cells.Count).Where(w => w > 1).ToList();
+                widths = Split(text, candidate).Take(DetectionRows).Select(r => r.Cells.Count).Where(w => w > 1).ToList();
             }
             catch (InvalidDataException)
             {
@@ -65,78 +70,26 @@ internal static class CsvSource
         return best;
     }
 
-    private static IEnumerable<RawRow> Split(string text, char delimiter)
+    /// <summary>Lazily, a chunk at a time, so delimiter detection stops after its first rows.</summary>
+    internal static IEnumerable<RawRow> Split(string text, char delimiter)
     {
-        var cells = new List<Cell>();
-        var field = new StringBuilder();
-        var inQuotes = false;
-        var rowNumber = 1;
-        var rowStartLine = 1;
-
-        for (var i = 0; i < text.Length; i++)
+        var parser = new CsvRowParser(delimiter);
+        var output = new List<RawRow>();
+        for (var start = 0; start < text.Length; start += ChunkLength)
         {
-            var c = text[i];
-            if (inQuotes)
+            parser.Feed(text, start, Math.Min(ChunkLength, text.Length - start), output);
+            foreach (var row in output)
             {
-                if (c == '"' && i + 1 < text.Length && text[i + 1] == '"')
-                {
-                    field.Append('"');
-                    i++;
-                }
-                else if (c == '"')
-                {
-                    inQuotes = false;
-                }
-                else
-                {
-                    if (c == '\n')
-                    {
-                        rowNumber++;
-                    }
+                yield return row;
+            }
 
-                    field.Append(c);
-                }
-            }
-            else if (c == '"' && field.Length == 0)
-            {
-                inQuotes = true;
-            }
-            else if (c == delimiter)
-            {
-                // Excel's limit, as for XLSX. Without it, 10 MB of commas is 10 million cells and gigabytes of column profiles.
-                if (cells.Count == ImportOptions.MaxColumnIndex)
-                {
-                    throw new InvalidDataException(string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                        $"Line {rowStartLine} has more than {ImportOptions.MaxColumnIndex + 1:N0} columns, Excel's limit."));
-                }
-
-                cells.Add(new Cell(field.ToString()));
-                field.Clear();
-            }
-            else if (c is '\r' or '\n')
-            {
-                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
-                {
-                    i++;
-                }
-
-                cells.Add(new Cell(field.ToString()));
-                field.Clear();
-                yield return new RawRow(rowStartLine, cells);
-                cells = [];
-                rowNumber++;
-                rowStartLine = rowNumber;
-            }
-            else
-            {
-                field.Append(c);
-            }
+            output.Clear();
         }
 
-        if (field.Length > 0 || cells.Count > 0)
+        parser.Complete(output);
+        foreach (var row in output)
         {
-            cells.Add(new Cell(field.ToString()));
-            yield return new RawRow(rowStartLine, cells);
+            yield return row;
         }
     }
 }

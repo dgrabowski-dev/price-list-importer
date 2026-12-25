@@ -133,6 +133,41 @@ public sealed record PriceRow(int SourceRow, string PartCode, string Description
 /// <param name="Values">The row's raw cell values.</param>
 public sealed record RowProblem(int SourceRow, ProblemKind Kind, string Message, IReadOnlyList<string> Values);
 
+/// <summary>
+/// One data row of a streamed price list (<see cref="StreamedPriceList.ReadRowsAsync"/>): either the price it imported, or the
+/// problem that kept it out.
+/// </summary>
+/// <remarks>Blank rows, title rows, repeated headers and section headings produce no entry; they are counted in <see cref="StreamedPriceList.SkippedRows"/>.</remarks>
+public sealed class PriceListEntry
+{
+    private static readonly IReadOnlyList<RowProblem> NoWarnings = [];
+
+    internal PriceListEntry(int sourceRow, PriceRow? row, RowProblem? problem, IReadOnlyList<RowProblem>? warnings)
+    {
+        SourceRow = sourceRow;
+        Row = row;
+        Problem = problem;
+        Warnings = warnings ?? NoWarnings;
+    }
+
+    /// <summary>The 1-based row number in the file.</summary>
+    public int SourceRow { get; }
+
+    /// <summary>The imported price, or null when the row was rejected.</summary>
+    public PriceRow? Row { get; }
+
+    /// <summary>Why the row was rejected, or null when it was imported.</summary>
+    public RowProblem? Problem { get; }
+
+    /// <summary>Optional values (pack size, barcode, VAT rate) of an imported row that could not be read and were left out.</summary>
+    public IReadOnlyList<RowProblem> Warnings { get; }
+
+    /// <summary>True when <see cref="Row"/> holds a price; false when <see cref="Problem"/> says why not.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Row))]
+    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(false, nameof(Problem))]
+    public bool IsImported => Row is not null;
+}
+
 /// <summary>Where the data came from and how it was read.</summary>
 /// <param name="Format">"csv" or "xlsx".</param>
 /// <param name="Encoding">For CSV: the detected text encoding.</param>
