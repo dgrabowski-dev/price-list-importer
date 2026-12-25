@@ -1,0 +1,21 @@
+# Weekly pull requests for outdated NuGet packages (Directory.Packages.props) and GitHub Actions.
+# CI runs on each one, so an update that breaks the build or the tests is never merged unnoticed.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # One pull request for all test and tooling packages, separate ones for what the library ships with.
+      test-and-tools:
+        patterns: ["xunit*", "Microsoft.NET.Test.Sdk", "coverlet*", "BenchmarkDotNet*", "Microsoft.CodeAnalysis*"]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
